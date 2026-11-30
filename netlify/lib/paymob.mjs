@@ -3,7 +3,7 @@
  * The secret key and HMAC secret are only read on the server and only sent to Paymob's own domain.
  *
  * Netlify environment variables:
- *   PAYMOB_SECRET_KEY       Secret key (sk_test_... or sk_live_...) from Paymob dashboard → Settings → Account info.
+ *   PAYMOB_SECRET_KEY       Secret key (are_sk_test_... or are_sk_live_... in the UAE; other regions use their own prefix) from Paymob dashboard → Settings → Account info.
  *   PAYMOB_PUBLIC_KEY       Public key (are_pk_test_... or are_pk_live_...) from the same page.
  *   PAYMOB_INTEGRATION_IDS  Payment integration IDs to offer, comma separated (e.g. card and Apple Pay): "12345,67890".
  *   PAYMOB_HMAC_SECRET      HMAC secret from the same page. Used to check that callbacks really come from Paymob.
@@ -38,8 +38,12 @@ export const paymobConfigured = () =>
   Boolean(process.env.PAYMOB_SECRET_KEY && process.env.PAYMOB_PUBLIC_KEY && process.env.PAYMOB_HMAC_SECRET) &&
   paymobIntegrationIds().length > 0
 
-/** Live when the secret key is a live key. Test keys create Paymob test payments (no money moves). */
-export const paymobLive = () => String(process.env.PAYMOB_SECRET_KEY || '').startsWith('sk_live')
+/**
+ * Live when the secret key is a live key. Test keys create Paymob test payments (no money moves).
+ * Paymob puts a region prefix in front of the key ("are_sk_live_..." in the UAE, "egy_sk_live_..." in Egypt),
+ * so the prefix is optional here.
+ */
+export const paymobLive = () => /^(?:[a-z]{2,4}_)?sk_live_/i.test(String(process.env.PAYMOB_SECRET_KEY || '').trim())
 
 /** Our own unique reference for one Paymob payment (Paymob's "special_reference"). */
 export const newPaymobRef = () => `SRPM-${Date.now().toString(36).toUpperCase()}-${randomBytes(4).toString('hex').toUpperCase()}`
