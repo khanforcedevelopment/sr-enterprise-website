@@ -211,7 +211,7 @@ Netlify → **Project configuration → Environment variables**:
 
 | Variable | Value |
 |---|---|
-| `PAYMOB_SECRET_KEY` | Secret key, `sk_test_...` while testing, `sk_live_...` for real payments |
+| `PAYMOB_SECRET_KEY` | Secret key, `are_sk_test_...` while testing, `are_sk_live_...` for real payments |
 | `PAYMOB_PUBLIC_KEY` | Public key, `are_pk_test_...` or `are_pk_live_...` (same mode as the secret key) |
 | `PAYMOB_INTEGRATION_IDS` | Integration IDs to offer, comma separated, for example `123456,123457` |
 | `PAYMOB_HMAC_SECRET` | HMAC secret from the same page |
