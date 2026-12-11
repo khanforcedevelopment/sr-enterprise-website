@@ -1,7 +1,9 @@
 # SR Enterprise Website
 
 Corporate website for **Sunil Rana Enterprise FZE LLC**, Ajman, UAE.
-Built with React 18, Vite 7, React Router 7, Tailwind CSS 3 and Lucide icons. No database, no paid APIs, no backend.
+Built with React 18, Vite 7, React Router 7, Tailwind CSS 3 and Lucide icons. Netlify Functions handle online
+payments (Ziina and Paymob), receipt emails (Resend) and the password-protected `/admin` panel; payment records are
+kept in Netlify Blobs. There is no separate server or database to run.
 
 ---
 
@@ -30,13 +32,14 @@ public/                     favicon.svg, PNG icons, og-image.png, web manifest
 src/
   config/company.js         ALL company details (name, address, phone, email, licence)
   config/services.js        The three licensed services, features and images
-  config/payments.js        Online payments (Ziina Pay Online page) on/off
-netlify/functions/         Server functions for Ziina and Paymob payments and /admin (needs a GitHub deploy)
+  config/payments.js        Online payments (Pay Online page) on/off
   config/legal.js           Toggle for "Owner review required" notes on policy pages
   components/               Header, Footer, Logo, forms, layout, etc.
   sections/                 Home page sections (Hero, About, Services, Why Us, Quote, Invoice, Contact)
-  pages/                    Home, Privacy, Terms, Refund, Payment success/cancel, 404
+  pages/                    Home, Pay, Admin, Privacy, Terms, Refund, Payment success/cancel, 404
   utils/                    WhatsApp message builder, Netlify form submit, validation
+netlify/functions/          Server functions: Ziina and Paymob payments, payment-status sync, /admin
+netlify/lib/                Shared code for the functions (payment records, receipt emails, security checks)
 ```
 
 To change a phone number, email or address, edit `src/config/company.js` only.
@@ -183,8 +186,8 @@ Then **Deploys → Trigger deploy**.
 
 Until then clients are sent to Ziina's own payment page and come back to `/payment/success` or `/payment/cancel`.
 
-Each payment shows in your Ziina account with the message "Invoice <reference> - <name>". The site has no database,
-so it does not add up part payments or check them against invoice totals: always confirm payments (and how much
+Each payment shows in your Ziina account with the message "Invoice <reference> - <name>". The site keeps only a simple record
+of each payment for `/admin` (no invoice records), so it does not add up part payments or check them against invoice totals: always confirm payments (and how much
 has been paid on an invoice) in your Ziina account, never from the website's success page.
 
 Security: the token is only read inside the function and only sent to `api-v2.ziina.com`; the function accepts only
@@ -227,6 +230,29 @@ dashboard too, never from the website's success page. The Content-Security-Polic
 `netlify.toml` and `public/_headers`) allow `uae.paymob.com` and `uae.checkout.paymob.com` for this. Apple Pay and
 Google Pay inside the page are not switched on yet (card only); they need Apple Pay domain verification with Paymob first.
 
+## 8b. Admin panel (/admin)
+
+`https://srenterprisefz.com/admin` is a private, password-protected panel that shows:
+
+- **Payments:** every payment started on `/pay` (reference, name, amount, test/live) with its current Ziina or Paymob status
+  (Paid, Processing, Not paid yet, Failed, Cancelled). Statuses refresh each time you open or refresh the panel.
+- **Enquiries:** all quote, invoice and general requests from the website form (Netlify Forms), with full details.
+- Totals at the top and a search box.
+
+Payment records are kept in **Netlify Blobs** (built into Netlify, no setup needed). Card details are never stored.
+
+Netlify → **Environment variables**:
+
+| Variable | Value |
+|---|---|
+| `ADMIN_PASSWORD` | your admin password, 12+ characters |
+| `ADMIN_SESSION_SECRET` | random text, 32+ characters (signs the login cookie; changing it logs you out) |
+| `NETLIFY_ACCESS_TOKEN` | Netlify → User settings → Applications → **Personal access tokens** → New access token. Needed to show enquiries. Keep it secret: it can manage your whole Netlify account. |
+
+Then **Trigger deploy**. Security: login cookie is HttpOnly/Secure/SameSite=Strict and lasts 8 hours; 5 wrong
+passwords lock that IP for 15 minutes; requests must come from this same site; the page is not indexed by search
+engines. Only payments started after this update appear in the panel.
+
 ## 8c. Receipt email after online payment (Resend)
 
 When Paymob or Ziina **confirms** a payment, the client automatically gets an email with a branded PDF
@@ -262,29 +288,6 @@ It is saved as paid and the client gets the same PDF receipt (shown as "Cash pay
 or emails it twice.
 
 5. Redeploy. The admin panel shows "Receipt emails: On" and "receipt emailed" next to each paid payment.
-
-## 8b. Admin panel (/admin)
-
-`https://srenterprisefz.com/admin` is a private, password-protected panel that shows:
-
-- **Payments:** every payment started on `/pay` (reference, name, amount, test/live) with its current Ziina status
-  (Paid, Processing, Not paid yet, Failed, Cancelled). Statuses refresh from Ziina each time you open or refresh the panel.
-- **Enquiries:** all quote, invoice and general requests from the website form (Netlify Forms), with full details.
-- Totals at the top and a search box.
-
-Payment records are kept in **Netlify Blobs** (built into Netlify, no setup needed). Card details are never stored.
-
-Netlify → **Environment variables**:
-
-| Variable | Value |
-|---|---|
-| `ADMIN_PASSWORD` | your admin password, 12+ characters |
-| `ADMIN_SESSION_SECRET` | random text, 32+ characters (signs the login cookie; changing it logs you out) |
-| `NETLIFY_ACCESS_TOKEN` | Netlify → User settings → Applications → **Personal access tokens** → New access token. Needed to show enquiries. Keep it secret: it can manage your whole Netlify account. |
-
-Then **Trigger deploy**. Security: login cookie is HttpOnly/Secure/SameSite=Strict and lasts 8 hours; 5 wrong
-passwords lock that IP for 15 minutes; requests must come from this same site; the page is not indexed by search
-engines. Only payments started after this update appear in the panel.
 
 ## 9. Before going live: checklist
 
