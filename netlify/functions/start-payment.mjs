@@ -1,5 +1,7 @@
 /**
- * Pay page (/pay): creates a payment for the amount the client chose, with the gateway the client picked:
+ * Pay page (/pay): creates a payment for an invoice made in the admin panel, with the gateway the client picked.
+ * The client must enter a valid invoice number; the amount always comes from that invoice (what is still due),
+ * never from the browser.
  *   - Ziina: returns Ziina's payment form (embedded when ZIINA_EMBEDDED is "true", otherwise Ziina's own page).
  *   - Paymob: returns the public key + client secret for Paymob Pixel, which shows Paymob's card form inside /pay
  *     (card fields are Paymob iframes), plus Paymob's own checkout page as a fallback. See netlify/lib/paymob.mjs.
@@ -13,10 +15,11 @@
  *   PAY_MAX_AED       Largest single payment in AED (default 100000).
  */
 import {
-  json, cleanReference, cleanText, toAmount, maxAed, readJsonRequest, ziina, ziinaLive, ziinaEmbedded, isHttps,
-  ZIINA_PAY_ORIGIN, MIN_AED, newInvoiceNumber, cashEnabled,
+  json, cleanText, maxAed, readJsonRequest, ziina, ziinaLive, ziinaEmbedded, isHttps,
+  ZIINA_PAY_ORIGIN, MIN_AED, cashEnabled,
 } from '../lib/shared.mjs'
-import { savePayment } from '../lib/store.mjs'
+import { savePayment, getInvoice } from '../lib/store.mjs'
+import { invoiceForPayment } from '../lib/invoice.mjs'
 import { notifyCashRequest } from '../lib/send-receipt.mjs'
 import { randomBytes } from 'node:crypto'
 import { paymobConfigured, paymobLive, paymobIntegrationIds, createIntention, newPaymobRef } from '../lib/paymob.mjs'
@@ -34,12 +37,13 @@ export default async (req) => {
   const provider = ['paymob', 'cash'].includes(body.provider) ? body.provider : 'ziina'
   if (provider === 'cash' ? !cashEnabled() : provider === 'paymob' ? !paymobConfigured() : !process.env.ZIINA_API_TOKEN) return json(503, { error: NOT_AVAILABLE })
 
-  // No invoice number from the client: make one (e.g. SR-20261127-K7QM). It is shown on the receipt.
-  const reference = cleanReference(body.reference) || newInvoiceNumber()
-  if (reference.length < 2) return json(400, { error: 'Please enter your invoice or reference number.' })
-  const name = cleanText(body.name, 80)
-
-  const amount = toAmount(body.amount)
+  // Only invoices made in the admin panel can be paid. The amount is what is still due on that invoice.
+  const check = invoiceForPayment(await getInvoice(body.reference))
+  if (check.error) return json(check.status, { error: check.error })
+  const { invoice } = check
+  const reference = invoice.number
+  const name = cleanText(body.name, 80) || invoice.name || ''
+  const amount = check.due
   const max = maxAed()
   if (!Number.isFinite(amount) || amount < MIN_AED) return json(400, { error: `The minimum payment is AED ${MIN_AED}.00.` })
   if (amount > max) {
@@ -76,6 +80,7 @@ export default async (req) => {
       await savePayment({
         id: String(intent.id),
         reference,
+        invoiceId: reference,
         name,
         email,
         amount,
@@ -132,7 +137,7 @@ async function startPaymob({ body, reference, name, amount, origin, message }) {
       await savePayment({
         id, provider: 'paymob', paymobIntentionId: String(intention.id || ''),
         paymobOrderId: String(intention.intention_order_id || ''),
-        reference, name, email, amount, currency: 'AED', status: 'requires_payment_instrument',
+        reference, invoiceId: reference, name, email, amount, currency: 'AED', status: 'requires_payment_instrument',
         test: !paymobLive(), createdAt: new Date().toISOString(),
       })
     } catch (err) {
@@ -161,7 +166,7 @@ async function startCash({ body, reference, name, amount, origin }) {
   const now = new Date().toISOString()
   const rec = {
     id: `SRCASH-${randomBytes(10).toString('hex')}`,
-    provider: 'cash', requested: true, reference, name, email, phone, amount, currency: 'AED',
+    provider: 'cash', requested: true, reference, invoiceId: reference, name, email, phone, amount, currency: 'AED',
     status: 'awaiting_cash', test: false, createdAt: now, updatedAt: now,
   }
   try {
