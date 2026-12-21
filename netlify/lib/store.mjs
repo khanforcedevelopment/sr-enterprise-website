@@ -48,6 +48,12 @@ export const payments = () => store('payments')
 export const adminLocks = () => store('admin-locks')
 /** One entry per payment whose receipt email was sent (or is being sent), so a receipt never goes out twice. */
 export const receiptLocks = () => store('receipt-locks')
+/** Invoices made in the admin panel. Clients can only pay an invoice number that is saved here. Key: the invoice number. */
+export const invoices = () => store('invoices')
+/** The admin's saved products with fixed prices (one list, key "list"), used to fill new invoices. */
+export const productsStore = () => store('products')
+/** requestId of each "Create invoice" click → invoice number, so a double click never makes two invoices. */
+export const invoiceRequests = () => store('invoice-requests')
 
 export const safeKey = (k) => String(k).replace(/[^A-Za-z0-9_.-]/g, '_').slice(0, 120)
 
@@ -70,4 +76,57 @@ export async function updatePayment(id, patch) {
   const next = { ...current, ...patch }
   await s.setJSON(key, next)
   return next
+}
+
+/** Invoice numbers are matched without caring about upper or lower case. */
+export const invoiceKey = (n) => safeKey(String(n || '').trim().toUpperCase())
+
+export async function getInvoice(number) {
+  const key = invoiceKey(number)
+  return key ? invoices().get(key).catch(() => null) : null
+}
+
+export async function listInvoices(limit = 500) {
+  const s = invoices()
+  const { blobs } = await s.list()
+  const items = await Promise.all(blobs.slice(-limit).map((b) => s.get(b.key).catch(() => null)))
+  return items.filter(Boolean).sort((a, b) => (b.createdAt || '').localeCompare(a.createdAt || ''))
+}
+
+const round2 = (v) => Math.round(Number(v) * 100) / 100
+
+/**
+ * Adds a confirmed payment to its invoice (once per payment id) and marks the invoice paid or part paid.
+ * Uses compare-and-swap writes, so two confirmations at the same time cannot lose each other. Never throws.
+ */
+export async function addPaymentToInvoice(rec) {
+  try {
+    if (!rec || rec.status !== 'completed' || rec.amountMismatch || !rec.invoiceId) return null
+    const s = invoices()
+    const key = invoiceKey(rec.invoiceId)
+    for (let i = 0; i < 4; i++) {
+      const cur = await s.getWithMetadata(key)
+      const inv = cur?.data
+      if (!inv) return null
+      const list = Array.isArray(inv.payments) ? inv.payments : []
+      if (list.some((p) => p.id === rec.id)) return inv
+      const nextList = [...list, { id: rec.id, amount: round2(rec.amount), provider: rec.provider, test: Boolean(rec.test), at: rec.paidAt || new Date().toISOString() }]
+      const paid = round2(nextList.reduce((sum, p) => sum + Number(p.amount || 0), 0))
+      const next = {
+        ...inv,
+        payments: nextList,
+        paidAmount: paid,
+        status: paid + 0.005 >= Number(inv.total) ? 'paid' : 'part_paid',
+        updatedAt: new Date().toISOString(),
+        ...(paid + 0.005 >= Number(inv.total) && !inv.paidAt ? { paidAt: new Date().toISOString() } : {}),
+      }
+      const res = await s.setJSON(key, next, { onlyIfMatch: cur.etag })
+      if (res?.modified !== false) return next
+    }
+    console.error(`Invoice ${rec.invoiceId}: could not add payment ${rec.id} (busy)`)
+    return null
+  } catch (err) {
+    console.error(`Invoice ${rec?.invoiceId}: could not add payment ${rec?.id}: ${err.message}`)
+    return null
+  }
 }

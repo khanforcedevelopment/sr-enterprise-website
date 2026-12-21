@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useState } from 'react'
-import { Lock, LogOut, RefreshCw, Loader2, Search, CreditCard, Inbox, FileText, Receipt, MessageSquare, AlertTriangle, Mail, Banknote, X, CheckCircle2 } from 'lucide-react'
+import { Lock, LogOut, RefreshCw, Loader2, Search, CreditCard, Inbox, FileText, Receipt, MessageSquare, AlertTriangle, Mail, Banknote, X, CheckCircle2, Plus, Trash2, Copy, Package } from 'lucide-react'
 import FormField from '../components/FormField'
 import { ErrorBanner } from '../components/FormStatus'
 import { useSeo } from '../hooks/useSeo'
@@ -24,6 +24,13 @@ const STATUS = {
   awaiting_cash: { label: 'Waiting for cash', cls: 'bg-amber-50 text-amber-700 ring-amber-200' },
 }
 const PROVIDERS = { ziina: 'Ziina', paymob: 'Paymob', yallapay: 'Yalla Pay', cash: 'Cash' }
+const INVOICE_STATUS = {
+  open: { label: 'Not paid', cls: 'bg-amber-50 text-amber-700 ring-amber-200' },
+  part_paid: { label: 'Part paid', cls: 'bg-amber-50 text-amber-700 ring-amber-200' },
+  paid: { label: 'Paid', cls: 'bg-emerald-50 text-emerald-700 ring-emerald-200' },
+  canceled: { label: 'Cancelled', cls: 'bg-red-50 text-red-700 ring-red-200' },
+}
+const payLink = (number) => `${window.location.origin}/pay?ref=${encodeURIComponent(number)}`
 const TYPES = {
   quote: { label: 'Quote', icon: FileText },
   invoice: { label: 'Invoice request', icon: Receipt },
@@ -56,9 +63,11 @@ export default function Admin() {
   const [error, setError] = useState('')
   const [busy, setBusy] = useState(false)
   const [data, setData] = useState(null)
-  const [tab, setTab] = useState('payments')
+  const [tab, setTab] = useState('invoices')
   const [query, setQuery] = useState('')
   const [cashOpen, setCashOpen] = useState(false)
+  const [invoiceOpen, setInvoiceOpen] = useState(false)
+  const [productsOpen, setProductsOpen] = useState(false)
   const [notice, setNotice] = useState('')
 
   const load = useCallback(async () => {
@@ -110,6 +119,13 @@ export default function Admin() {
   const q = query.trim().toLowerCase()
   const payments = useMemo(
     () => (data?.payments || []).filter((p) => !q || [p.reference, p.name, p.email, p.id, String(p.amount)].join(' ').toLowerCase().includes(q)),
+    [data, q]
+  )
+  const invoices = useMemo(
+    () =>
+      (data?.invoices || []).filter(
+        (i) => !q || [i.number, i.name, i.email, i.phone, String(i.total), ...(i.items || []).map((x) => x.name)].join(' ').toLowerCase().includes(q)
+      ),
     [data, q]
   )
   const enquiries = useMemo(
@@ -187,8 +203,22 @@ export default function Admin() {
               {' · '}Receipt emails: <strong className="text-navy-800">{data?.receiptsConfigured ? 'On' : 'Not set up'}</strong>
             </p>
           </div>
-          <div className="flex gap-3">
-            <button type="button" onClick={() => { setCashOpen(true); setNotice('') }} className="btn-outline">
+          <div className="flex flex-wrap gap-3">
+            <button
+              type="button"
+              onClick={() => { setInvoiceOpen(true); setProductsOpen(false); setCashOpen(false); setNotice('') }}
+              className="btn-navy"
+            >
+              <Plus className="h-4 w-4" aria-hidden="true" /> New invoice
+            </button>
+            <button
+              type="button"
+              onClick={() => { setProductsOpen(true); setInvoiceOpen(false); setCashOpen(false); setNotice('') }}
+              className="btn-outline"
+            >
+              <Package className="h-4 w-4" aria-hidden="true" /> Products
+            </button>
+            <button type="button" onClick={() => { setCashOpen(true); setInvoiceOpen(false); setProductsOpen(false); setNotice('') }} className="btn-outline">
               <Banknote className="h-4 w-4" aria-hidden="true" /> Record cash payment
             </button>
             <button type="button" onClick={load} className="btn-outline" disabled={busy}>
@@ -209,6 +239,29 @@ export default function Admin() {
           <p className="mt-6 flex items-start gap-2 rounded-lg bg-emerald-50 p-4 text-sm text-emerald-800 ring-1 ring-emerald-200">
             <CheckCircle2 className="mt-0.5 h-4 w-4 shrink-0" aria-hidden="true" /> {notice}
           </p>
+        )}
+        {invoiceOpen && (
+          <InvoiceForm
+            products={data?.products || []}
+            onClose={() => setInvoiceOpen(false)}
+            onSaved={(inv) => {
+              setInvoiceOpen(false)
+              setNotice(`Invoice ${inv.number} created for ${fmtAed(inv.total)}. Send the client this pay link: ${payLink(inv.number)}`)
+              setTab('invoices')
+              load()
+            }}
+          />
+        )}
+        {productsOpen && (
+          <ProductsForm
+            products={data?.products || []}
+            onClose={() => setProductsOpen(false)}
+            onSaved={() => {
+              setProductsOpen(false)
+              setNotice('Products saved.')
+              load()
+            }}
+          />
         )}
         {cashOpen && (
           <CashForm
@@ -232,6 +285,7 @@ export default function Admin() {
 
         <div className="mt-8 flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
           <div className="inline-flex rounded-lg bg-white p-1 shadow-sm ring-1 ring-navy-100" role="tablist">
+            <TabButton active={tab === 'invoices'} onClick={() => setTab('invoices')} icon={Receipt} label={`Invoices (${data?.invoices?.length || 0})`} />
             <TabButton active={tab === 'payments'} onClick={() => setTab('payments')} icon={CreditCard} label={`Payments (${data?.payments?.length || 0})`} />
             <TabButton active={tab === 'enquiries'} onClick={() => setTab('enquiries')} icon={Inbox} label={`Enquiries (${data?.enquiries?.items?.length || 0})`} />
           </div>
@@ -249,7 +303,23 @@ export default function Admin() {
         </div>
 
         <div className="mt-4 rounded-2xl bg-white shadow-card ring-1 ring-navy-100">
-          {tab === 'payments' ? (
+          {tab === 'invoices' ? (
+            <InvoicesList
+              items={invoices}
+              error={data?.invoicesError}
+              onCancel={async (inv) => {
+                setError('')
+                setNotice('')
+                try {
+                  await api('invoice-cancel', { number: inv.number })
+                  setNotice(`Invoice ${inv.number} cancelled. It can no longer be paid.`)
+                  await load()
+                } catch (err) {
+                  setError(err.message)
+                }
+              }}
+            />
+          ) : tab === 'payments' ? (
             <PaymentsList
               items={payments}
               error={data?.paymentsError}
@@ -275,8 +345,8 @@ export default function Admin() {
           )}
         </div>
         <p className="mt-4 text-xs text-navy-500">
-          Always confirm a payment in your Ziina or Paymob account before marking an invoice as paid. Part payments for the same
-          reference are listed separately.
+          Clients can pay only with an invoice number made here, and only the amount still due on it. Always confirm a payment
+          in your Ziina or Paymob account too.
         </p>
       </div>
     </section>
@@ -399,6 +469,80 @@ function PaymentsList({ items, error, onCash }) {
                 </>
               )}
               <span className="font-semibold text-navy-900">{fmtAed(p.amount)}</span>
+              <span className={`rounded-full px-2.5 py-1 text-xs font-medium ring-1 ${st.cls}`}>{st.label}</span>
+            </div>
+          </li>
+        )
+      })}
+    </ul>
+  )
+}
+
+function InvoicesList({ items, error, onCancel }) {
+  const [copied, setCopied] = useState('')
+  const [working, setWorking] = useState('')
+  if (error) return <div className="p-6"><ErrorBanner>{error}</ErrorBanner></div>
+  if (!items.length) return <Empty>No invoices yet. Click “New invoice” to make one.</Empty>
+  return (
+    <ul className="divide-y divide-navy-100">
+      {items.map((inv) => {
+        const st = INVOICE_STATUS[inv.status] || { label: inv.status, cls: 'bg-navy-50 text-navy-600 ring-navy-200' }
+        const lines = (inv.items || []).map((i) => (i.qty > 1 ? `${i.name} × ${i.qty}` : i.name)).join(', ')
+        return (
+          <li key={inv.number} className="grid gap-2 p-5 sm:grid-cols-[1fr_auto] sm:items-center">
+            <div className="min-w-0">
+              <p className="flex flex-wrap items-center gap-2 font-medium text-navy-900">
+                <span className="font-mono">{inv.number}</span>
+                {inv.name && <span className="text-navy-600">· {inv.name}</span>}
+              </p>
+              <p className="mt-1 text-xs text-navy-500">
+                {fmtDate(inv.createdAt)} · {lines}
+                {inv.email && <span className="ml-1">· {inv.email}</span>}
+                {inv.phone && <span className="ml-1">· {inv.phone}</span>}
+                {inv.status === 'part_paid' && <span className="ml-1">· paid {fmtAed(inv.paidAmount)}</span>}
+                {Number(inv.paidAmount) > Number(inv.total) + 0.005 && (
+                  <span className="ml-1 inline-flex items-center gap-1 text-amber-700">
+                    <AlertTriangle className="h-3 w-3" aria-hidden="true" /> paid twice: {fmtAed(inv.paidAmount)} received, check and refund
+                  </span>
+                )}
+                {inv.note && <span className="ml-1">· {inv.note}</span>}
+              </p>
+            </div>
+            <div className="flex flex-wrap items-center gap-3 sm:justify-end">
+              {(inv.status === 'open' || inv.status === 'part_paid') && (
+                <button
+                  type="button"
+                  className="btn-outline px-3 py-1.5 text-xs"
+                  onClick={async () => {
+                    try {
+                      await navigator.clipboard.writeText(payLink(inv.number))
+                      setCopied(inv.number)
+                      setTimeout(() => setCopied(''), 2000)
+                    } catch {
+                      window.prompt('Copy the pay link:', payLink(inv.number))
+                    }
+                  }}
+                >
+                  {copied === inv.number ? <CheckCircle2 className="h-3.5 w-3.5" aria-hidden="true" /> : <Copy className="h-3.5 w-3.5" aria-hidden="true" />}
+                  {copied === inv.number ? 'Copied' : 'Copy pay link'}
+                </button>
+              )}
+              {inv.status === 'open' && (
+                <button
+                  type="button"
+                  className="text-xs font-medium text-navy-500 underline hover:text-navy-800"
+                  disabled={working === inv.number}
+                  onClick={async () => {
+                    if (!window.confirm(`Cancel invoice ${inv.number}? The client will not be able to pay it.`)) return
+                    setWorking(inv.number)
+                    await onCancel(inv)
+                    setWorking('')
+                  }}
+                >
+                  Cancel
+                </button>
+              )}
+              <span className="font-semibold text-navy-900">{fmtAed(inv.total)}</span>
               <span className={`rounded-full px-2.5 py-1 text-xs font-medium ring-1 ${st.cls}`}>{st.label}</span>
             </div>
           </li>
@@ -566,6 +710,221 @@ function CashForm({ receiptsOn, onClose, onSaved }) {
           <button type="submit" className="btn-navy justify-center" disabled={busy}>
             {busy ? <Loader2 className="h-4 w-4 animate-spin" aria-hidden="true" /> : <CheckCircle2 className="h-4 w-4" aria-hidden="true" />}
             {receiptsOn ? 'Mark as paid & email receipt' : 'Mark as paid'}
+          </button>
+        </div>
+      </form>
+    </div>
+  )
+}
+
+const round2 = (v) => Math.round(Number(v) * 100) / 100
+const inputCls =
+  'w-full rounded-lg border border-navy-200 bg-white px-4 py-3 text-sm text-navy-900 placeholder:text-navy-300 shadow-sm focus:border-gold-400 focus:outline-none focus:ring-2 focus:ring-gold-400'
+
+/**
+ * Admin makes an invoice: either a custom amount, or products picked from the saved list (fixed prices, with quantity).
+ * The invoice number is made by the server. The client can then pay it on /pay with that number.
+ */
+function InvoiceForm({ products, onClose, onSaved }) {
+  const [mode, setMode] = useState(products.length ? 'products' : 'custom')
+  const [v, setV] = useState({ name: '', email: '', phone: '', note: '', description: '', amount: '' })
+  const [lines, setLines] = useState([]) // [{ key, name, price, qty }]
+  const [requestId] = useState(newRequestId)
+  const [errors, setErrors] = useState({})
+  const [busy, setBusy] = useState(false)
+  const [err, setErr] = useState('')
+  const set = (f) => (e) => {
+    setV((x) => ({ ...x, [f]: e.target.value }))
+    setErrors((x) => ({ ...x, [f]: undefined }))
+  }
+  const addProduct = (p) =>
+    setLines((ls) => {
+      const found = ls.find((l) => l.id === p.id)
+      if (found) return ls.map((l) => (l.id === p.id ? { ...l, qty: Number(l.qty || 0) + 1 } : l))
+      return [...ls, { id: p.id, name: p.name, price: p.price, qty: 1 }]
+    })
+  const total =
+    mode === 'custom'
+      ? round2(Number(v.amount) || 0)
+      : round2(lines.reduce((sum, l) => sum + Number(l.price) * (Math.floor(Number(l.qty)) || 0), 0))
+
+  async function onSubmit(e) {
+    e.preventDefault()
+    const errs = {}
+    if (mode === 'custom' && !(Number(v.amount) >= 2)) errs.amount = 'Enter the invoice amount (minimum AED 2).'
+    if (mode === 'products' && !lines.length) errs.lines = 'Pick at least one product.'
+    if (mode === 'products' && lines.some((l) => !(Math.floor(Number(l.qty)) >= 1))) errs.lines = 'Every product needs a quantity of 1 or more.'
+    if (v.email.trim() && !/^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/.test(v.email.trim())) errs.email = 'Enter a valid email, or leave it empty.'
+    setErrors(errs)
+    if (Object.keys(errs).length) return
+    setBusy(true)
+    setErr('')
+    try {
+      const res = await api('invoice-create', {
+        requestId,
+        mode,
+        name: v.name.trim(),
+        email: v.email.trim(),
+        phone: v.phone.trim(),
+        note: v.note.trim(),
+        ...(mode === 'custom'
+          ? { description: v.description.trim(), amount: Number(v.amount) }
+          : { items: lines.map((l) => ({ name: l.name, price: Number(l.price), qty: Math.floor(Number(l.qty)) })) }),
+      })
+      onSaved(res.invoice)
+    } catch (e2) {
+      setErr(e2.message)
+    } finally {
+      setBusy(false)
+    }
+  }
+
+  return (
+    <div className="mt-6 rounded-2xl bg-white p-6 shadow-card ring-1 ring-navy-100 sm:p-8">
+      <div className="flex items-start justify-between gap-4">
+        <div>
+          <h2 className="flex items-center gap-2 font-serif text-xl font-semibold text-navy-900">
+            <Receipt className="h-5 w-5 text-gold-600" aria-hidden="true" /> New invoice
+          </h2>
+          <p className="mt-1 text-sm text-navy-500">
+            The invoice number is made automatically. The client can pay only with this number, and only this amount.
+          </p>
+        </div>
+        <button type="button" onClick={onClose} className="rounded p-1 text-navy-400 hover:text-navy-700" aria-label="Close">
+          <X className="h-5 w-5" aria-hidden="true" />
+        </button>
+      </div>
+      <form onSubmit={onSubmit} noValidate className="mt-6 space-y-5">
+        {err && <ErrorBanner>{err}</ErrorBanner>}
+        <div className="inline-flex rounded-lg bg-navy-50 p-1 ring-1 ring-navy-100" role="tablist">
+          <TabButton active={mode === 'products'} onClick={() => setMode('products')} icon={Package} label="Products" />
+          <TabButton active={mode === 'custom'} onClick={() => setMode('custom')} icon={FileText} label="Custom amount" />
+        </div>
+
+        {mode === 'custom' ? (
+          <div className="grid gap-5 sm:grid-cols-2">
+            <FormField label="Description (shown to the client)" name="inv-desc" value={v.description} onChange={set('description')} maxLength={120} placeholder="e.g. Project advance" autoComplete="off" />
+            <FormField label="Amount (AED)" name="inv-amount" type="number" inputMode="decimal" min={2} step="0.01" value={v.amount} onChange={set('amount')} error={errors.amount} required placeholder="0.00" />
+          </div>
+        ) : (
+          <div>
+            {products.length ? (
+              <div className="flex flex-wrap gap-2">
+                {products.map((p) => (
+                  <button key={p.id} type="button" onClick={() => { addProduct(p); setErrors((x) => ({ ...x, lines: undefined })) }} className="btn-outline px-3 py-1.5 text-xs">
+                    <Plus className="h-3.5 w-3.5" aria-hidden="true" /> {p.name} · {fmtAed(p.price)}
+                  </button>
+                ))}
+              </div>
+            ) : (
+              <p className="text-sm text-navy-500">No saved products yet. Click “Products” at the top to add them (e.g. AED 1000, 2000, 3000), or use a custom amount.</p>
+            )}
+            {lines.length > 0 && (
+              <ul className="mt-4 divide-y divide-navy-100 rounded-lg ring-1 ring-navy-100">
+                {lines.map((l) => (
+                  <li key={l.id} className="flex flex-wrap items-center gap-3 p-3 text-sm">
+                    <span className="min-w-0 flex-1 text-navy-800">{l.name} · {fmtAed(l.price)}</span>
+                    <label className="flex items-center gap-2 text-xs text-navy-500">
+                      Qty
+                      <input
+                        type="number"
+                        min={1}
+                        max={9999}
+                        value={l.qty}
+                        onChange={(e) => setLines((ls) => ls.map((x) => (x.id === l.id ? { ...x, qty: e.target.value } : x)))}
+                        className="w-20 rounded-md border border-navy-200 px-2 py-1 text-sm text-navy-900"
+                      />
+                    </label>
+                    <span className="w-28 text-right font-medium text-navy-900">{fmtAed(Number(l.price) * (Math.floor(Number(l.qty)) || 0))}</span>
+                    <button type="button" onClick={() => setLines((ls) => ls.filter((x) => x.id !== l.id))} className="rounded p-1 text-navy-400 hover:text-red-600" aria-label={`Remove ${l.name}`}>
+                      <Trash2 className="h-4 w-4" aria-hidden="true" />
+                    </button>
+                  </li>
+                ))}
+              </ul>
+            )}
+            {errors.lines && <p className="mt-2 text-sm text-red-600">{errors.lines}</p>}
+          </div>
+        )}
+
+        <div className="grid gap-5 sm:grid-cols-2">
+          <FormField label="Client name or company" name="inv-name" value={v.name} onChange={set('name')} maxLength={80} autoComplete="off" />
+          <FormField label="Client email" name="inv-email" type="email" value={v.email} onChange={set('email')} error={errors.email} maxLength={120} autoComplete="off" />
+          <FormField label="Client mobile" name="inv-phone" type="tel" value={v.phone} onChange={set('phone')} maxLength={16} autoComplete="off" />
+          <FormField label="Note (only for you)" name="inv-note" value={v.note} onChange={set('note')} maxLength={200} autoComplete="off" />
+        </div>
+        <div className="flex flex-col gap-3 border-t border-navy-100 pt-5 sm:flex-row sm:items-center sm:justify-between">
+          <p className="text-lg font-semibold text-navy-900">Total: {fmtAed(total)}</p>
+          <div className="flex flex-col gap-3 sm:flex-row">
+            <button type="button" onClick={onClose} className="btn-outline justify-center">Cancel</button>
+            <button type="submit" className="btn-navy justify-center" disabled={busy}>
+              {busy ? <Loader2 className="h-4 w-4 animate-spin" aria-hidden="true" /> : <CheckCircle2 className="h-4 w-4" aria-hidden="true" />}
+              Create invoice
+            </button>
+          </div>
+        </div>
+      </form>
+    </div>
+  )
+}
+
+/** The admin's saved products with fixed prices, used as quick picks on new invoices. */
+function ProductsForm({ products, onClose, onSaved }) {
+  const [rows, setRows] = useState(() =>
+    products.length ? products.map((p) => ({ ...p, price: String(p.price) })) : [{ id: '', name: '', price: '' }]
+  )
+  const [busy, setBusy] = useState(false)
+  const [err, setErr] = useState('')
+  const update = (i, f) => (e) => setRows((rs) => rs.map((r, n) => (n === i ? { ...r, [f]: e.target.value } : r)))
+
+  async function onSubmit(e) {
+    e.preventDefault()
+    const list = rows.filter((r) => r.name.trim() || r.price)
+    if (list.some((r) => !r.name.trim() || !(Number(r.price) > 0))) return setErr('Every product needs a name and a price.')
+    setBusy(true)
+    setErr('')
+    try {
+      await api('products', { products: list.map((r) => ({ id: r.id, name: r.name.trim(), price: Number(r.price) })) })
+      onSaved()
+    } catch (e2) {
+      setErr(e2.message)
+    } finally {
+      setBusy(false)
+    }
+  }
+
+  return (
+    <div className="mt-6 rounded-2xl bg-white p-6 shadow-card ring-1 ring-navy-100 sm:p-8">
+      <div className="flex items-start justify-between gap-4">
+        <div>
+          <h2 className="flex items-center gap-2 font-serif text-xl font-semibold text-navy-900">
+            <Package className="h-5 w-5 text-gold-600" aria-hidden="true" /> Products
+          </h2>
+          <p className="mt-1 text-sm text-navy-500">Products with a fixed price. Pick them when you make a new invoice.</p>
+        </div>
+        <button type="button" onClick={onClose} className="rounded p-1 text-navy-400 hover:text-navy-700" aria-label="Close">
+          <X className="h-5 w-5" aria-hidden="true" />
+        </button>
+      </div>
+      <form onSubmit={onSubmit} noValidate className="mt-6 space-y-3">
+        {err && <ErrorBanner>{err}</ErrorBanner>}
+        {rows.map((r, i) => (
+          <div key={i} className="grid grid-cols-[1fr_8rem_auto] items-center gap-3">
+            <input aria-label="Product name" name={`prod-name-${i}`} value={r.name} onChange={update(i, 'name')} maxLength={80} placeholder="Product name, e.g. Package A" autoComplete="off" className={inputCls} />
+            <input aria-label="Price (AED)" name={`prod-price-${i}`} type="number" inputMode="decimal" min={1} step="0.01" value={r.price} onChange={update(i, 'price')} placeholder="AED 1000" className={inputCls} />
+            <button type="button" onClick={() => setRows((rs) => rs.filter((_, n) => n !== i))} className="rounded p-2 text-navy-400 hover:text-red-600" aria-label="Remove product">
+              <Trash2 className="h-4 w-4" aria-hidden="true" />
+            </button>
+          </div>
+        ))}
+        <button type="button" onClick={() => setRows((rs) => [...rs, { id: '', name: '', price: '' }])} className="btn-outline px-3 py-1.5 text-xs">
+          <Plus className="h-3.5 w-3.5" aria-hidden="true" /> Add product
+        </button>
+        <div className="flex flex-col gap-3 border-t border-navy-100 pt-5 sm:flex-row sm:justify-end">
+          <button type="button" onClick={onClose} className="btn-outline justify-center">Cancel</button>
+          <button type="submit" className="btn-navy justify-center" disabled={busy}>
+            {busy ? <Loader2 className="h-4 w-4 animate-spin" aria-hidden="true" /> : <CheckCircle2 className="h-4 w-4" aria-hidden="true" />}
+            Save products
           </button>
         </div>
       </form>

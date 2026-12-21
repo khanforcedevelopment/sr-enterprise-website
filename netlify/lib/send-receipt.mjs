@@ -12,7 +12,7 @@
  *   RECEIPT_REPLY_TO      Where client replies go (default admin@srenterprisefz.com).
  *   RECEIPT_SEND_TEST     "false" to stop receipts for test payments (default: sent, marked [TEST]).
  */
-import { receiptLocks, safeKey, updatePayment } from './store.mjs'
+import { receiptLocks, safeKey, updatePayment, addPaymentToInvoice } from './store.mjs'
 import { receiptEmail, receiptPdf, receiptNumber, COMPANY } from './receipt.mjs'
 
 const STALE_MS = 10 * 60 * 1000 // a "sending" lock older than this is treated as a crashed attempt
@@ -71,6 +71,8 @@ async function sendWithResend(rec, origin) {
 export async function sendReceiptOnce(rec, { origin } = {}) {
   try {
     if (!rec || rec.status !== 'completed' || rec.amountMismatch) return 'not-paid'
+    // Every place that sees a payment become paid calls this, so the invoice is marked paid here too (once per payment).
+    if (rec.paidAt) await addPaymentToInvoice(rec)
     if (rec.receiptSentAt) return 'already-sent'
     // paidAt is only set when this code saw the payment become paid, so payments from before receipts existed are skipped.
     if (!rec.paidAt) return 'not-paid'

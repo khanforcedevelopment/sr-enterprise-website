@@ -1,12 +1,12 @@
 import { useEffect, useRef, useState } from 'react'
 import { Link, useNavigate, useSearchParams } from 'react-router-dom'
-import { CreditCard, Loader2, Lock, ShieldCheck, ArrowLeft, Mail, Banknote, CheckCircle2 } from 'lucide-react'
+import { CreditCard, Loader2, Lock, ShieldCheck, ArrowLeft, Mail, Banknote, CheckCircle2, Search, FileText } from 'lucide-react'
 import FormField from '../components/FormField'
 import { ErrorBanner } from '../components/FormStatus'
 import WhatsAppIcon from '../components/WhatsAppIcon'
 import { useSeo } from '../hooks/useSeo'
 import { COMPANY, EMAIL_HREF } from '../config/company'
-import { MIN_PAYMENT_AED, PAYMENTS_ENABLED, ZIINA_ORIGIN } from '../config/payments'
+import { PAYMENTS_ENABLED, ZIINA_ORIGIN } from '../config/payments'
 import { whatsappLink } from '../utils/whatsapp'
 
 const fmt = (v) => v.toLocaleString('en-AE', { minimumFractionDigits: 2, maximumFractionDigits: 2 })
@@ -22,9 +22,10 @@ const GATEWAYS = {
 }
 
 /**
- * Pay Online: the client enters their invoice/reference number and how much they want to pay now
- * (full or part payment), picks a gateway when more than one is set up (Ziina or Paymob), and pays on
- * that gateway's secure form, shown inside this page (Ziina's embedded form when ZIINA_EMBEDDED is on, Paymob Pixel).
+ * Pay Online: the client enters the invoice number we gave them (made in the admin panel). The site checks it
+ * and shows what is due; the amount comes from the invoice and cannot be changed here. Then the client picks a
+ * gateway when more than one is set up and pays on that gateway's secure form, shown inside this page
+ * (Ziina's embedded form when ZIINA_EMBEDDED is on, Paymob Pixel). /pay?ref=<invoice number> opens the invoice directly.
  */
 export default function Pay() {
   useSeo({
@@ -35,16 +36,9 @@ export default function Pay() {
   })
   const [params] = useSearchParams()
   const navigate = useNavigate()
-  const [values, setValues] = useState(() => {
-    const amount = Number(params.get('amount'))
-    return {
-      reference: cleanRef(params.get('ref')),
-      name: '',
-      email: '',
-      phone: '',
-      amount: Number.isFinite(amount) && amount >= MIN_PAYMENT_AED ? amount.toFixed(2) : '',
-    }
-  })
+  const [values, setValues] = useState(() => ({ reference: cleanRef(params.get('ref')), name: '', email: '', phone: '' }))
+  const [invoice, setInvoice] = useState(null) // the checked invoice: { number, items, total, paid, due }
+  const [looking, setLooking] = useState(false)
   const [errors, setErrors] = useState({})
   const [status, setStatus] = useState('idle') // idle | submitting | embedded | cash | error
   const [message, setMessage] = useState('')
@@ -124,6 +118,46 @@ export default function Pay() {
     }
   }, [status, checkout])
 
+  async function lookup(number) {
+    const ref = cleanRef(number)
+    if (ref.length < 4) {
+      setErrors({ reference: 'Please enter the invoice number from your invoice.' })
+      return
+    }
+    setLooking(true)
+    setErrors({})
+    setStatus('idle')
+    setMessage('')
+    try {
+      const res = await fetch('/api/invoice', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ number: ref }),
+      })
+      let data = {}
+      try {
+        data = await res.json()
+      } catch {
+        /* not JSON */
+      }
+      if (res.status === 429) throw new Error('Too many tries. Please wait a minute and try again.')
+      if (!res.ok || !data.invoice) throw new Error(data.error || 'We could not check this invoice number right now. Please try again.')
+      setInvoice(data.invoice)
+      setValues((v) => ({ ...v, reference: data.invoice.number }))
+    } catch (err) {
+      setInvoice(null)
+      setErrors({ reference: err.message })
+    } finally {
+      setLooking(false)
+    }
+  }
+
+  // A pay link with ?ref=<invoice number> opens that invoice straight away.
+  useEffect(() => {
+    if (values.reference) lookup(values.reference)
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [])
+
   const set = (field) => (e) => {
     setValues((v) => ({ ...v, [field]: e.target.value }))
     setErrors((er) => ({ ...er, [field]: undefined }))
@@ -131,11 +165,10 @@ export default function Pay() {
 
   async function onSubmit(e) {
     e.preventDefault()
-    const reference = cleanRef(values.reference)
-    const amount = Math.round(Number(values.amount) * 100) / 100
+    if (!invoice) return lookup(values.reference)
+    const reference = invoice.number
+    const amount = invoice.due
     const errs = {}
-    if (reference.length === 1) errs.reference = 'Please enter the full invoice number, or leave it empty.'
-    if (!Number.isFinite(amount) || amount < MIN_PAYMENT_AED) errs.amount = `Please enter at least AED ${fmt(MIN_PAYMENT_AED)}.`
     if (!/^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/.test(values.email.trim())) errs.email = 'Please enter a valid email address.'
     if (isPaymob) {
       if (values.phone.replace(/\D/g, '').length < 7) errs.phone = 'Please enter your mobile number.'
@@ -153,7 +186,6 @@ export default function Pay() {
           provider,
           reference,
           name: values.name.trim(),
-          amount,
           email: values.email.trim(),
           ...(isPaymob ? { phone: values.phone.trim() } : {}),
         }),
@@ -165,22 +197,29 @@ export default function Pay() {
         /* not JSON */
       }
       if (isCash && res.ok && data.cash) {
-        setCheckout({ amount, reference: data.reference || reference })
+        setCheckout({ amount: data.amount ?? amount, reference: data.reference || reference })
         setStatus('cash')
         return
       }
-      if (res.status === 404) throw new Error('Online payment is not available yet. Please contact us on WhatsApp or email.')
+      if (res.status === 404 && !data.error) throw new Error('Online payment is not available yet. Please contact us on WhatsApp or email.')
+      if (res.status === 404 || res.status === 409) {
+        // The invoice was paid, cancelled or not found in the meantime: back to the invoice number.
+        setInvoice(null)
+        setErrors({ reference: data.error })
+        setStatus('idle')
+        return
+      }
       if (!res.ok || !data.url) throw new Error(data.error || 'We could not open the payment page right now. Please try again or contact us.')
       const url = new URL(data.url)
       if (url.protocol !== 'https:') throw new Error('Unexpected payment address. Please contact us.')
       if (isPaymob && data.embedded && data.pixel?.publicKey && data.pixel?.clientSecret) {
-        setCheckout({ url: url.toString(), amount, pixel: data.pixel, reference: data.reference || reference })
+        setCheckout({ url: url.toString(), amount: data.amount ?? amount, pixel: data.pixel, reference: data.reference || reference })
         setStatus('embedded')
         return
       }
       if (!isPaymob && data.embedded && url.origin === ZIINA_ORIGIN) {
         url.searchParams.set('version', 'v1')
-        setCheckout({ url: url.toString(), amount, reference: data.reference || reference })
+        setCheckout({ url: url.toString(), amount: data.amount ?? amount, reference: data.reference || reference })
         setStatus('embedded')
         return
       }
@@ -220,7 +259,7 @@ export default function Pay() {
                 setStatus('idle')
               }}
             >
-              Change amount
+              Back
             </button>
           </div>
           {checkout.pixel ? (
@@ -242,15 +281,36 @@ export default function Pay() {
       ) : (
         <form onSubmit={onSubmit} noValidate className="space-y-5">
           {status === 'error' && message && <ErrorBanner>{message}</ErrorBanner>}
-          <FormField
-            label="Invoice / reference number"
-            name="reference"
-            value={values.reference}
-            onChange={set('reference')}
-            error={errors.reference}
-            placeholder="e.g. SR-20261105-ABC"
-            autoComplete="off"
-            hint="From the top of your invoice. No invoice number? Leave it empty and we will create one for you."
+          {!invoice ? (
+            <>
+              <FormField
+                label="Invoice number"
+                name="reference"
+                value={values.reference}
+                onChange={set('reference')}
+                error={errors.reference}
+                required
+                placeholder="e.g. SR-20261221-K7QM"
+                autoComplete="off"
+                hint="Enter the invoice number we sent you. You can pay only after a correct invoice number is entered."
+              />
+              <button type="submit" className="btn-navy w-full justify-center" disabled={looking}>
+                {looking ? <Loader2 className="h-4 w-4 animate-spin" aria-hidden="true" /> : <Search className="h-4 w-4" aria-hidden="true" />}
+                {looking ? 'Checking invoice…' : 'Find my invoice'}
+              </button>
+              <p className="text-xs text-navy-500">
+                No invoice number yet? Please contact us on WhatsApp or email and we will send you one.
+              </p>
+            </>
+          ) : (
+            <>
+          <InvoiceSummary
+            invoice={invoice}
+            onChange={() => {
+              setInvoice(null)
+              setStatus('idle')
+              setMessage('')
+            }}
           />
           <FormField
             label="Your name or company"
@@ -288,20 +348,6 @@ export default function Pay() {
               />
             )}
           </div>
-          <FormField
-            label="Amount to pay now (AED)"
-            name="amount"
-            type="number"
-            inputMode="decimal"
-            min={MIN_PAYMENT_AED}
-            step="0.01"
-            value={values.amount}
-            onChange={set('amount')}
-            error={errors.amount}
-            required
-            placeholder="0.00"
-            hint={`Pay the full invoice amount or a part payment (minimum AED ${fmt(MIN_PAYMENT_AED)}).`}
-          />
           {both && (
             <fieldset>
               <legend className="mb-2 text-sm font-medium text-navy-800">Pay with</legend>
@@ -353,9 +399,49 @@ export default function Pay() {
               </>
             )}
           </button>
+            </>
+          )}
         </form>
       )}
     </PayShell>
+  )
+}
+
+/** The invoice the client is paying: its lines, total, anything already paid, and the amount due now. */
+function InvoiceSummary({ invoice, onChange }) {
+  return (
+    <div className="rounded-xl bg-navy-50/70 p-4 ring-1 ring-navy-100">
+      <div className="flex items-start justify-between gap-3">
+        <p className="flex items-center gap-2 text-sm text-navy-700">
+          <FileText className="h-4 w-4 text-gold-600" aria-hidden="true" /> Invoice{' '}
+          <strong className="font-mono text-navy-900">{invoice.number}</strong>
+        </p>
+        <button type="button" className="text-sm font-medium text-gold-700 underline" onClick={onChange}>
+          Change
+        </button>
+      </div>
+      <ul className="mt-3 divide-y divide-navy-100 text-sm">
+        {invoice.items.map((i, n) => (
+          <li key={n} className="flex justify-between gap-3 py-1.5 text-navy-700">
+            <span>
+              {i.name}
+              {i.qty > 1 && <span className="text-navy-500"> × {i.qty}</span>}
+            </span>
+            <span className="shrink-0">AED {fmt(i.amount)}</span>
+          </li>
+        ))}
+      </ul>
+      {invoice.paid > 0 && (
+        <p className="mt-2 flex justify-between text-sm text-navy-600">
+          <span>Already paid</span>
+          <span>− AED {fmt(invoice.paid)}</span>
+        </p>
+      )}
+      <p className="mt-2 flex justify-between border-t border-navy-200 pt-2 text-base font-semibold text-navy-900">
+        <span>Amount to pay</span>
+        <span>AED {fmt(invoice.due)}</span>
+      </p>
+    </div>
   )
 }
 
