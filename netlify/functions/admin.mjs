@@ -278,6 +278,18 @@ async function createInvoice(body) {
   return json(500, { error: 'Could not make a new invoice number. Please try again.' })
 }
 
+/** The number the next invoice will most likely get (shown on the quick "Generate" card). */
+async function nextInvoiceNumber() {
+  const day = todayDubai().replace(/-/g, '')
+  let n = Number((await invoiceCounters().get(day).catch(() => null))?.last) || 0
+  for (let i = 0; i < 50; i++) {
+    n += 1
+    const number = `SR-${day}-${String(n).padStart(2, '0')}`
+    if (!(await getInvoice(number))) return number
+  }
+  return ''
+}
+
 /** Cancels an invoice that has no payments yet, so it can no longer be paid. */
 async function cancelInvoice(body) {
   const s = invoices()
@@ -294,7 +306,9 @@ async function cancelInvoice(body) {
 }
 
 async function data(context, origin) {
-  const [enq, pays, invs, prods] = await Promise.allSettled([enquiries(context), paymentsWithStatus(origin), listInvoices(), readProducts()])
+  const [enq, pays, invs, prods, next] = await Promise.allSettled([
+    enquiries(context), paymentsWithStatus(origin), listInvoices(), readProducts(), nextInvoiceNumber(),
+  ])
   return json(200, {
     enquiries: enq.status === 'fulfilled' ? enq.value : { configured: true, items: [], error: 'Could not load enquiries from Netlify.' },
     payments: pays.status === 'fulfilled' ? pays.value : [],
@@ -302,6 +316,7 @@ async function data(context, origin) {
     invoices: invs.status === 'fulfilled' ? invs.value : [],
     invoicesError: invs.status === 'rejected' ? 'Could not load invoices.' : undefined,
     products: prods.status === 'fulfilled' ? prods.value : [],
+    nextInvoice: next.status === 'fulfilled' ? next.value : '',
     ziinaConfigured: Boolean(process.env.ZIINA_API_TOKEN),
     live: process.env.ZIINA_MODE === 'live',
     paymobConfigured: paymobConfigured(),

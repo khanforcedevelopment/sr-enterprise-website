@@ -59,6 +59,14 @@ async function api(action, body = {}) {
 /** Private admin panel: enquiries from the website forms and online payments from /pay. */
 export default function Admin() {
   useSeo({ title: 'Admin | SR Enterprise', description: 'Admin panel.', path: '/admin', noindex: true })
+  // "Add to Home Screen" from this page opens /admin (not the home page) as its own app icon.
+  useEffect(() => {
+    const link = document.querySelector('link[rel="manifest"]')
+    if (!link) return undefined
+    const before = link.getAttribute('href')
+    link.setAttribute('href', '/admin.webmanifest')
+    return () => link.setAttribute('href', before)
+  }, [])
   const [state, setState] = useState('checking') // checking | login | loading | ready
   const [password, setPassword] = useState('')
   const [remember, setRemember] = useState(false)
@@ -201,6 +209,10 @@ export default function Admin() {
   return (
     <section className="bg-navy-50/60 pb-20 pt-32">
       <div className="container-x">
+        {/* First on the page, so on a phone one tap makes the next invoice. */}
+        <div className="mb-8 -mt-6">
+          <QuickInvoice next={data?.nextInvoice} onCreated={load} />
+        </div>
         <div className="flex flex-col gap-4 sm:flex-row sm:items-end sm:justify-between">
           <div>
             <p className="text-xs font-semibold uppercase tracking-[0.2em] text-gold-600">Admin panel</p>
@@ -359,6 +371,101 @@ export default function Admin() {
         </p>
       </div>
     </section>
+  )
+}
+
+/**
+ * Quick invoice for the phone: shows the next invoice number, one tap on Generate makes it (the client chooses the
+ * amount on /pay), then Share / Copy sends the pay link.
+ */
+function QuickInvoice({ next, onCreated }) {
+  const [busy, setBusy] = useState(false)
+  const [made, setMade] = useState(null)
+  const [err, setErr] = useState('')
+  const [copied, setCopied] = useState(false)
+  const [requestId, setRequestId] = useState(newRequestId)
+
+  async function generate() {
+    setBusy(true)
+    setErr('')
+    try {
+      const res = await api('invoice-create', { requestId, mode: 'open' })
+      setMade(res.invoice)
+      setRequestId(newRequestId())
+      onCreated()
+    } catch (e) {
+      setErr(e.message)
+    } finally {
+      setBusy(false)
+    }
+  }
+
+  const link = made ? payLink(made.number) : ''
+  const text = made ? `Invoice ${made.number}\nPay here: ${link}` : ''
+  return (
+    <div className="mt-6 rounded-2xl bg-navy-900 p-5 text-white shadow-card sm:p-6">
+      {made ? (
+        <div>
+          <p className="text-xs font-semibold uppercase tracking-[0.2em] text-gold-300">Invoice ready</p>
+          <p className="mt-1 break-all font-mono text-3xl font-semibold">{made.number}</p>
+          <p className="mt-1 break-all text-xs text-navy-200">{link}</p>
+          <div className="mt-4 grid grid-cols-2 gap-3 sm:flex">
+            <a
+              href={`https://wa.me/?text=${encodeURIComponent(text)}`}
+              target="_blank"
+              rel="noopener noreferrer"
+              className="inline-flex items-center justify-center gap-2 rounded-lg bg-emerald-500 px-4 py-3 text-sm font-semibold text-white"
+            >
+              <MessageSquare className="h-4 w-4" aria-hidden="true" /> WhatsApp
+            </a>
+            <button
+              type="button"
+              className="inline-flex items-center justify-center gap-2 rounded-lg bg-white px-4 py-3 text-sm font-semibold text-navy-900"
+              onClick={async () => {
+                try {
+                  if (navigator.share) await navigator.share({ title: `Invoice ${made.number}`, text })
+                  else {
+                    await navigator.clipboard.writeText(text)
+                    setCopied(true)
+                    setTimeout(() => setCopied(false), 2000)
+                  }
+                } catch {
+                  /* share sheet closed */
+                }
+              }}
+            >
+              {copied ? <CheckCircle2 className="h-4 w-4" aria-hidden="true" /> : <Copy className="h-4 w-4" aria-hidden="true" />}
+              {copied ? 'Copied' : 'Share / Copy'}
+            </button>
+            <button
+              type="button"
+              className="col-span-2 rounded-lg px-4 py-3 text-sm font-semibold text-gold-300 ring-1 ring-gold-300/40"
+              onClick={() => setMade(null)}
+            >
+              <Plus className="mr-1 inline h-4 w-4" aria-hidden="true" /> Next invoice
+            </button>
+          </div>
+        </div>
+      ) : (
+        <div className="flex flex-col gap-4 sm:flex-row sm:items-center sm:justify-between">
+          <div>
+            <p className="text-xs font-semibold uppercase tracking-[0.2em] text-gold-300">Next invoice number</p>
+            <p className="mt-1 break-all font-mono text-3xl font-semibold">{next || '…'}</p>
+            <p className="mt-1 text-xs text-navy-200">The client enters this number on the pay page and chooses the amount.</p>
+            {err && <p className="mt-2 text-sm text-red-300">{err}</p>}
+          </div>
+          <button
+            type="button"
+            onClick={generate}
+            disabled={busy}
+            className="inline-flex items-center justify-center gap-2 rounded-lg bg-gold-400 px-6 py-4 text-base font-semibold text-navy-900 shadow-sm hover:bg-gold-300"
+          >
+            {busy ? <Loader2 className="h-5 w-5 animate-spin" aria-hidden="true" /> : <Plus className="h-5 w-5" aria-hidden="true" />}
+            Generate
+          </button>
+        </div>
+      )}
+    </div>
   )
 }
 
