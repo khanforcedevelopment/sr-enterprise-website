@@ -3,6 +3,7 @@
  *   - Ziina: returns Ziina's payment form (embedded when ZIINA_EMBEDDED is "true", otherwise Ziina's own page).
  *   - Paymob: returns the public key + client secret for Paymob Pixel, which shows Paymob's card form inside /pay
  *     (card fields are Paymob iframes), plus Paymob's own checkout page as a fallback. See netlify/lib/paymob.mjs.
+ *   - Yalla Pay: returns Yalla Pay's hosted checkout page; the client is sent there. See netlify/lib/yallapay.mjs.
  * Card details are entered only on the gateway's page, never on this website.
  *
  * Netlify environment variables:
@@ -20,6 +21,9 @@ import { savePayment } from '../lib/store.mjs'
 import { notifyCashRequest } from '../lib/send-receipt.mjs'
 import { randomBytes } from 'node:crypto'
 import { paymobConfigured, paymobLive, paymobIntegrationIds, createIntention, newPaymobRef } from '../lib/paymob.mjs'
+import {
+  yallapayConfigured, yallapayLive, createYallapaySession, newYallapayRef, yallapayCheckoutOrigin,
+} from '../lib/yallapay.mjs'
 
 const NOT_AVAILABLE = 'Online payment is not available yet. Please contact us on WhatsApp or email.'
 const cleanEmail = (v) => {
@@ -31,8 +35,11 @@ const cleanPhone = (v) => String(v || '').replace(/[^\d+]/g, '').slice(0, 16)
 export default async (req) => {
   const { body, error } = await readJsonRequest(req)
   if (error) return error
-  const provider = ['paymob', 'cash'].includes(body.provider) ? body.provider : 'ziina'
-  if (provider === 'cash' ? !cashEnabled() : provider === 'paymob' ? !paymobConfigured() : !process.env.ZIINA_API_TOKEN) return json(503, { error: NOT_AVAILABLE })
+  const provider = ['paymob', 'cash', 'yallapay'].includes(body.provider) ? body.provider : 'ziina'
+  const available = {
+    cash: cashEnabled, paymob: paymobConfigured, yallapay: yallapayConfigured, ziina: () => Boolean(process.env.ZIINA_API_TOKEN),
+  }
+  if (!available[provider]()) return json(503, { error: NOT_AVAILABLE })
 
   // No invoice number from the client: make one (e.g. SR-20261127-K7QM). It is shown on the receipt.
   const reference = cleanReference(body.reference) || newInvoiceNumber()
@@ -51,6 +58,7 @@ export default async (req) => {
 
   if (provider === 'paymob') return startPaymob({ body, reference, name, amount, origin, message })
   if (provider === 'cash') return startCash({ body, reference, name, amount, origin })
+  if (provider === 'yallapay') return startYallapay({ body, reference, name, amount, origin, message })
 
   // The receipt email goes to this address once Ziina confirms the payment.
   const email = cleanEmail(body.email)
@@ -145,6 +153,34 @@ async function startPaymob({ body, reference, name, amount, origin, message }) {
     return json(200, { url: checkoutUrl, embedded: true, pixel, amount, reference, live: paymobLive() })
   } catch (err) {
     console.error('Paymob error:', err.message)
+    return json(502, { error: 'We could not open the payment page right now. Please try again or contact us.' })
+  }
+}
+
+/** Yalla Pay: the client pays on Yalla Pay's own checkout page and comes back to /api/yallapay/return. */
+async function startYallapay({ body, reference, name, amount, origin, message }) {
+  const email = cleanEmail(body.email)
+  if (!email) return json(400, { error: 'Please enter a valid email address.' })
+  const id = newYallapayRef()
+  try {
+    const session = await createYallapaySession({
+      ref: id, amount, purpose: message, billTo: name, returnUrl: `${origin}/api/yallapay/return`,
+    })
+    const url = String(session.checkout_url || '')
+    if (!isHttps(url, yallapayCheckoutOrigin()) && !process.env.YALLAPAY_API_BASE) throw new Error('no payment url')
+    try {
+      await savePayment({
+        id, provider: 'yallapay', yallapaySessionId: String(session.session_id || ''),
+        reference, invoiceId: reference, name, email, amount, currency: 'AED', status: 'requires_payment_instrument',
+        test: !yallapayLive(), createdAt: new Date().toISOString(),
+      })
+    } catch (err) {
+      console.error('Could not save payment record:', err.message)
+    }
+    console.log(`Yalla Pay session ${id} for ${reference}: AED ${amount.toFixed(2)}${yallapayLive() ? '' : ' (test)'}`)
+    return json(200, { url, embedded: false, amount, reference, live: yallapayLive() })
+  } catch (err) {
+    console.error('Yalla Pay error:', err.message)
     return json(502, { error: 'We could not open the payment page right now. Please try again or contact us.' })
   }
 }

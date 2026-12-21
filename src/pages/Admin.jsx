@@ -23,7 +23,7 @@ const STATUS = {
   refunded: { label: 'Refunded', cls: 'bg-navy-50 text-navy-600 ring-navy-200' },
   awaiting_cash: { label: 'Waiting for cash', cls: 'bg-amber-50 text-amber-700 ring-amber-200' },
 }
-const PROVIDERS = { ziina: 'Ziina', paymob: 'Paymob', cash: 'Cash' }
+const PROVIDERS = { ziina: 'Ziina', paymob: 'Paymob', yallapay: 'Yalla Pay', cash: 'Cash' }
 const TYPES = {
   quote: { label: 'Quote', icon: FileText },
   invoice: { label: 'Invoice request', icon: Receipt },
@@ -183,6 +183,7 @@ export default function Admin() {
             <p className="mt-1 text-sm text-navy-500">
               Ziina: <strong className="text-navy-800">{data?.ziinaConfigured ? (data?.live ? 'Live' : 'Test') : 'Not set up'}</strong>
               {' · '}Paymob: <strong className="text-navy-800">{data?.paymobConfigured ? (data?.paymobLive ? 'Live' : 'Test') : 'Not set up'}</strong>
+              {' · '}Yalla Pay: <strong className="text-navy-800">{data?.yallapayConfigured ? (data?.yallapayLive ? 'Live' : 'Test') : 'Not set up'}</strong>
               {' · '}Receipt emails: <strong className="text-navy-800">{data?.receiptsConfigured ? 'On' : 'Not set up'}</strong>
             </p>
           </div>
@@ -346,7 +347,7 @@ function PaymentsList({ items, error, onCash }) {
                 )}
                 {p.amountMismatch && (
                   <span className="ml-1 inline-flex items-center gap-1 text-amber-700">
-                    <AlertTriangle className="h-3 w-3" aria-hidden="true" /> amount differs, check Paymob
+                    <AlertTriangle className="h-3 w-3" aria-hidden="true" /> amount differs, check the gateway dashboard
                   </span>
                 )}
                 {p.email && <span className="ml-1">· {p.email}</span>}

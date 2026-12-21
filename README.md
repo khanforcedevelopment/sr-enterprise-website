@@ -2,7 +2,7 @@
 
 Corporate website for **Sunil Rana Enterprise FZE LLC**, Ajman, UAE.
 Built with React 18, Vite 7, React Router 7, Tailwind CSS 3 and Lucide icons. Netlify Functions handle online
-payments (Ziina and Paymob), receipt emails (Resend) and the password-protected `/admin` panel; payment records are
+payments (Ziina, Paymob and Yalla Pay), receipt emails (Resend) and the password-protected `/admin` panel; payment records are
 kept in Netlify Blobs. There is no separate server or database to run.
 
 ---
@@ -38,7 +38,7 @@ src/
   sections/                 Home page sections (Hero, About, Services, Why Us, Quote, Invoice, Contact)
   pages/                    Home, Pay, Admin, Privacy, Terms, Refund, Payment success/cancel, 404
   utils/                    WhatsApp message builder, Netlify form submit, validation
-netlify/functions/          Server functions: Ziina and Paymob payments, payment-status sync, /admin
+netlify/functions/          Server functions: Ziina, Paymob and Yalla Pay payments, payment-status sync, /admin
 netlify/lib/                Shared code for the functions (payment records, receipt emails, security checks)
 ```
 
@@ -229,6 +229,30 @@ as Paid in `/admin` when Paymob's amount matches what the client chose. Always c
 dashboard too, never from the website's success page. The Content-Security-Policy and Permissions-Policy (in
 `netlify.toml` and `public/_headers`) allow `uae.paymob.com` and `uae.checkout.paymob.com` for this. Apple Pay and
 Google Pay inside the page are not switched on yet (card only); they need Apple Pay domain verification with Paymob first.
+
+## 8c. Online payments with Yalla Pay
+
+Yalla Pay (yallapay.net, UAE) is one more choice on `/pay`, next to Ziina, Paymob and Cash. It only shows when
+`YALLAPAY_SECRET_KEY` is set. The client is sent to Yalla Pay's own checkout page (card, Apple Pay, Google Pay) and comes
+back to `/api/yallapay/return`, then `/payment/success` or `/payment/cancel`.
+
+| Variable | Value |
+| --- | --- |
+| `YALLAPAY_SECRET_KEY` | Secret key from yallapay.net → Developers → API keys (`sk_live_...`; an `sk_test_...` key uses the sandbox) |
+| `YALLAPAY_STORE_ID` | Optional: the store id from **Stores & webhooks** when you have more than one |
+
+In the Yalla Pay dashboard:
+
+1. **Developers → API keys & return URLs → Add return target:** your site's host, e.g. `srenterprisefz.com`
+   (and the Netlify address if you test there). Yalla Pay refuses checkouts whose return address is not registered.
+2. **Stores & webhooks:** webhook URL `https://srenterprisefz.com/api/yallapay/webhook`, then press **Send test**.
+
+A payment counts as Paid only when the session read back from Yalla Pay with the secret key says `paid` for the same
+amount. The return address and the webhook (signature checked) only say which payment to re-check; the 5-minute
+payment-sync re-checks open Yalla Pay payments too, so a missed webhook still gets its receipt. Yalla Pay pays out only
+after the account's KYC is approved ("Payments on hold" in the dashboard means it is not yet).
+
+The browser leaves the site for Yalla Pay's page (a normal page change), so no Content-Security-Policy change is needed.
 
 ## 8b. Admin panel (/admin)
 

@@ -22,7 +22,7 @@ const GREY = rgb(0.38, 0.42, 0.5)
 const LINE = rgb(0.86, 0.88, 0.92)
 const GREEN = rgb(0.09, 0.5, 0.28)
 
-const PROVIDER_LABEL = { ziina: 'Ziina', paymob: 'Paymob' }
+const PROVIDER_LABEL = { ziina: 'Ziina', paymob: 'Paymob', yallapay: 'Yalla Pay' }
 const isCash = (rec) => rec.provider === 'cash'
 
 /** Short, stable receipt number for one payment, e.g. RCPT-20261127-4F2A9C. */
@@ -59,7 +59,7 @@ export function receiptFacts(rec) {
     amount: money(rec.amount),
     method: isCash(rec) ? 'Cash payment' : `Online card payment via ${PROVIDER_LABEL[rec.provider] || 'card'}`,
     cash: isCash(rec),
-    transaction: isCash(rec) ? '' : String(rec.paymobTransactionId || rec.id || ''),
+    transaction: isCash(rec) ? '' : String(rec.paymobTransactionId || rec.yallapayTransactionId || rec.id || ''),
     test: Boolean(rec.test),
   }
 }
