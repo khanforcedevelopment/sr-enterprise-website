@@ -2,7 +2,9 @@
  * Admin panel API (/admin page). Password login, then read-only views of:
  *   - enquiries from Netlify Forms (quotes, invoice requests, general)
  *   - online payments made on /pay, with their current status (from Ziina, or from Paymob's callbacks)
- * and one action: record a cash payment, which emails the client the same PDF receipt as online payments.
+ *   - invoices: the admin creates them here (custom amount or saved products) and the site makes the invoice number.
+ *     Clients can only pay on /pay with one of these numbers.
+ * and actions: create / cancel invoices, save the product list, record a cash payment (emails the same PDF receipt).
  *
  * Netlify environment variables:
  *   ADMIN_PASSWORD          Admin panel password, 12+ characters.
@@ -12,7 +14,10 @@
  */
 import { createHmac } from 'node:crypto'
 import { json, safeEqual, readJsonRequest, clientIp, cleanReference, cleanText, toAmount, maxAed, MIN_AED, todayDubai, newInvoiceNumber } from '../lib/shared.mjs'
-import { adminLocks, payments, safeKey } from '../lib/store.mjs'
+import {
+  adminLocks, payments, safeKey, invoices, invoiceKey, getInvoice, listInvoices, productsStore, invoiceRequests,
+} from '../lib/store.mjs'
+import { buildItems, cleanProducts } from '../lib/invoice.mjs'
 import { syncPayments } from '../lib/payment-sync.mjs'
 import { receiptsConfigured, sendReceiptOnce } from '../lib/send-receipt.mjs'
 import { paymobConfigured, paymobLive } from '../lib/paymob.mjs'
@@ -146,10 +151,13 @@ async function recordCash(body, origin) {
   const paidOn = /^\d{4}-\d{2}-\d{2}$/.test(String(body.paidOn || '')) ? String(body.paidOn) : today
   if (paidOn > today || paidOn < '2026-01-01') return json(400, { error: 'The payment date cannot be in the future.' })
   const now = new Date().toISOString()
+  // Cash for an invoice made here: it is added to that invoice (marked paid or part paid).
+  const invoice = await getInvoice(reference).catch(() => null)
   const record = {
     id: `SRCASH-${requestId}`,
     provider: 'cash',
-    reference,
+    reference: invoice ? invoice.number : reference,
+    ...(invoice ? { invoiceId: invoice.number } : {}),
     name,
     email,
     amount,
@@ -197,12 +205,89 @@ async function updateCashRequest(body, origin, received) {
   return json(200, { ok: true, payment: final, receipt })
 }
 
+const EMAIL_OPTIONAL = (v) => {
+  const e = String(v || '').trim().slice(0, 120)
+  return EMAIL_RE.test(e) ? e : ''
+}
+
+async function readProducts() {
+  return cleanProducts((await productsStore().get('list').catch(() => null)) || [])
+}
+
+/** Saves the whole product list (name + fixed price), e.g. "Model A AED 1000". */
+async function saveProducts(body) {
+  const list = cleanProducts(body.products)
+  await productsStore().setJSON('list', list)
+  return json(200, { ok: true, products: list })
+}
+
+/**
+ * Creates an invoice and makes its number (e.g. SR-20261221-K7QM). The client pays it on /pay?ref=<number>.
+ * requestId comes from the form, so a double click or a retry gives back the same invoice.
+ */
+async function createInvoice(body) {
+  const requestId = String(body.requestId || '')
+  if (!/^[A-Za-z0-9-]{16,64}$/.test(requestId)) return json(400, { error: 'Please reload the page and try again.' })
+  const done = await invoiceRequests().get(safeKey(requestId)).catch(() => null)
+  if (done?.number) {
+    const existing = await getInvoice(done.number)
+    if (existing) return json(200, { ok: true, invoice: existing })
+  }
+  const lines = buildItems(body)
+  if (lines.error) return json(400, { error: lines.error })
+  const email = String(body.email || '').trim()
+  if (email && !EMAIL_OPTIONAL(email)) return json(400, { error: 'Please enter a valid client email, or leave it empty.' })
+  const now = new Date().toISOString()
+  const base = {
+    name: cleanText(body.name, 80),
+    email: EMAIL_OPTIONAL(email),
+    phone: String(body.phone || '').replace(/[^\d+]/g, '').slice(0, 16),
+    note: cleanText(body.note, 200),
+    mode: body.mode === 'custom' ? 'custom' : 'products',
+    items: lines.items,
+    total: lines.total,
+    paidAmount: 0,
+    payments: [],
+    status: 'open',
+    createdAt: now,
+    updatedAt: now,
+  }
+  for (let i = 0; i < 6; i++) {
+    const number = newInvoiceNumber()
+    const inv = { ...base, id: number, number }
+    const res = await invoices().setJSON(invoiceKey(number), inv, { onlyIfNew: true })
+    if (res?.modified === false) continue // number already used: make another
+    await invoiceRequests().setJSON(safeKey(requestId), { number, at: now }).catch(() => {})
+    console.log(`Invoice ${number} created: AED ${inv.total.toFixed(2)}`)
+    return json(200, { ok: true, invoice: inv })
+  }
+  return json(500, { error: 'Could not make a new invoice number. Please try again.' })
+}
+
+/** Cancels an invoice that has no payments yet, so it can no longer be paid. */
+async function cancelInvoice(body) {
+  const s = invoices()
+  const key = invoiceKey(body.number)
+  const cur = await s.getWithMetadata(key)
+  const inv = cur?.data
+  if (!inv) return json(404, { error: 'Invoice not found.' })
+  if (inv.status === 'canceled') return json(200, { ok: true, invoice: inv })
+  if (Number(inv.paidAmount || 0) > 0) return json(409, { error: 'This invoice already has a payment, so it cannot be cancelled here.' })
+  const next = { ...inv, status: 'canceled', updatedAt: new Date().toISOString() }
+  const res = await s.setJSON(key, next, { onlyIfMatch: cur.etag })
+  if (res?.modified === false) return json(409, { error: 'The invoice just changed. Please refresh and try again.' })
+  return json(200, { ok: true, invoice: next })
+}
+
 async function data(context, origin) {
-  const [enq, pays] = await Promise.allSettled([enquiries(context), paymentsWithStatus(origin)])
+  const [enq, pays, invs, prods] = await Promise.allSettled([enquiries(context), paymentsWithStatus(origin), listInvoices(), readProducts()])
   return json(200, {
     enquiries: enq.status === 'fulfilled' ? enq.value : { configured: true, items: [], error: 'Could not load enquiries from Netlify.' },
     payments: pays.status === 'fulfilled' ? pays.value : [],
     paymentsError: pays.status === 'rejected' ? 'Could not load payments.' : undefined,
+    invoices: invs.status === 'fulfilled' ? invs.value : [],
+    invoicesError: invs.status === 'rejected' ? 'Could not load invoices.' : undefined,
+    products: prods.status === 'fulfilled' ? prods.value : [],
     ziinaConfigured: Boolean(process.env.ZIINA_API_TOKEN),
     live: process.env.ZIINA_MODE === 'live',
     paymobConfigured: paymobConfigured(),
@@ -224,11 +309,15 @@ export default async (req, context) => {
   if (action === 'cash') return recordCash(body, new URL(req.url).origin)
   if (action === 'cash-received') return updateCashRequest(body, new URL(req.url).origin, true)
   if (action === 'cash-cancel') return updateCashRequest(body, new URL(req.url).origin, false)
+  if (action === 'invoice-create') return createInvoice(body)
+  if (action === 'invoice-cancel') return cancelInvoice(body)
+  if (action === 'products') return saveProducts(body)
   return json(404, { error: 'Not found' })
 }
 
 export const config = {
-  path: ['/api/admin/login', '/api/admin/logout', '/api/admin/session', '/api/admin/data', '/api/admin/cash', '/api/admin/cash-received', '/api/admin/cash-cancel'],
+  path: ['/api/admin/login', '/api/admin/logout', '/api/admin/session', '/api/admin/data', '/api/admin/cash', '/api/admin/cash-received', '/api/admin/cash-cancel',
+    '/api/admin/invoice-create', '/api/admin/invoice-cancel', '/api/admin/products'],
   // Netlify rate limit: at most 30 admin requests a minute from one IP address.
   rateLimit: { windowLimit: 30, windowSize: 60, aggregateBy: ['ip', 'domain'] },
 }

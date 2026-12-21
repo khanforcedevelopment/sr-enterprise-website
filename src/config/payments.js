@@ -1,8 +1,8 @@
 /**
  * ONLINE PAYMENTS (Ziina and Paymob)
  * ----------------------------------
- * Clients pay at /pay: they enter their invoice/reference number and the amount they want to pay now
- * (full or part payment), then pay by card on Ziina's or Paymob's secure payment form
+ * Clients pay at /pay: they enter the invoice number made in the admin panel (/admin → New invoice); the amount
+ * comes from that invoice. Then they pay by card on Ziina's or Paymob's secure payment form
  * (the client picks one when both are set up). This website never sees or
  * stores card details. The Ziina token and Paymob keys live only in Netlify environment variables (see README).
  *

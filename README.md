@@ -153,10 +153,16 @@ contact them. Check the EmailJS free plan's monthly email limit on their pricing
 
 ## 8. Online payments with Ziina (Pay Online page)
 
-Clients open **https://srenterprisefz.com/pay**, enter their invoice/reference number and how much they want to pay
-now (full or part payment, minimum AED 2), and pay by card on Ziina's secure form. The website never sees card
-details. "Pay Online" is in the menu and footer. You can also send a client a pre-filled link, for example
-`https://srenterprisefz.com/pay?ref=SR-20261105-ABC&amount=2500` (they can still change the amount).
+**Invoice number required.** First make the invoice in `/admin` → **New invoice**: either a **custom amount** or
+**products** from your saved list (**Products** button, e.g. Package A AED 1000, Package B AED 2000, with quantity).
+The site makes the invoice number (e.g. `SR-20261221-K7QM`). Send the client the pay link (**Copy pay link**, e.g.
+`https://srenterprisefz.com/pay?ref=SR-20261221-K7QM`) or just the number.
+
+Clients open **https://srenterprisefz.com/pay**, enter the invoice number and click **Find my invoice**. Only a number
+made in /admin works; the page shows the invoice lines and the amount due, which the client cannot change (the server
+always charges the amount still due, whatever the browser sends). Paid and cancelled invoices cannot be paid again.
+Then they pay by card on Ziina's secure form (or Paymob, or choose cash). The website never sees card details.
+When a payment is confirmed the invoice shows **Paid** in /admin.
 
 **Netlify free plan and private repos:** only one Git contributor may deploy a private repository. Commits must be
 authored by the GitHub account that owns the repo (khanforcedevelopment), otherwise Netlify stops with
@@ -186,9 +192,10 @@ Then **Deploys → Trigger deploy**.
 
 Until then clients are sent to Ziina's own payment page and come back to `/payment/success` or `/payment/cancel`.
 
-Each payment shows in your Ziina account with the message "Invoice <reference> - <name>". The site keeps only a simple record
-of each payment for `/admin` (no invoice records), so it does not add up part payments or check them against invoice totals: always confirm payments (and how much
-has been paid on an invoice) in your Ziina account, never from the website's success page.
+Each payment shows in your Ziina account with the message "Invoice <number> - <name>". Invoices are stored in Netlify Blobs
+(store `invoices`, products in `products`). If a client opens two payment pages and pays both, /admin shows
+"paid twice" on the invoice so you can refund one. Always confirm payments in your Ziina account too, never from the
+website's success page.
 
 Security: the token is only read inside the function and only sent to `api-v2.ziina.com`; the function accepts only
 same-site JSON POSTs and is rate-limited to 20 attempts a minute per IP; the Content-Security-Policy allows only
@@ -276,8 +283,8 @@ Setup:
    - `RECEIPT_FROM` = `SR Enterprise <billing@srenterprisefz.com>` (any address on the verified domain)
    - Optional: `RECEIPT_BCC` (default `admin@srenterprisefz.com`, `off` for none), `RECEIPT_REPLY_TO`,
      `RECEIPT_SEND_TEST=false` to stop receipts for test payments (they are marked [TEST] otherwise).
-Invoice numbers are made automatically (e.g. `SR-20261127-K7QM`) when none is given: on /pay the client can leave the
-field empty, and the cash form fills in a new number (editable).
+Invoice numbers are made in /admin → **New invoice**; /pay only accepts those. The **Record cash payment** form still
+fills in a new number (editable): enter an invoice number from /admin there and that invoice is marked paid too.
 
 Pay in cash from /pay: the client picks **Cash**, gets your office address and their invoice number, and you get an
 email. The payment shows in /admin as "Waiting for cash"; click **Mark cash received** when the money arrives and the
