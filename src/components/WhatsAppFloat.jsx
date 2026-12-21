@@ -1,8 +1,11 @@
+import { useLocation } from 'react-router-dom'
 import WhatsAppIcon from './WhatsAppIcon'
 import { whatsappLink } from '../utils/whatsapp'
 import { COMPANY } from '../config/company'
 
 export default function WhatsAppFloat() {
+  // Not on the admin panel: it would cover the admin's own buttons on a phone.
+  if (useLocation().pathname.startsWith('/admin')) return null
   return (
     <a
       href={whatsappLink(`Hello ${COMPANY.shortName}, I have an enquiry.`)}

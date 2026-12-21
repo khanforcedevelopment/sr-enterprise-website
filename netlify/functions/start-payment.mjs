@@ -1,7 +1,6 @@
 /**
  * Pay page (/pay): creates a payment for an invoice made in the admin panel, with the gateway the client picked.
- * The client must enter a valid invoice number; the amount always comes from that invoice (what is still due),
- * never from the browser.
+ * The client must enter a valid invoice number (made in /admin) and chooses the amount to pay.
  *   - Ziina: returns Ziina's payment form (embedded when ZIINA_EMBEDDED is "true", otherwise Ziina's own page).
  *   - Paymob: returns the public key + client secret for Paymob Pixel, which shows Paymob's card form inside /pay
  *     (card fields are Paymob iframes), plus Paymob's own checkout page as a fallback. See netlify/lib/paymob.mjs.
@@ -16,7 +15,7 @@
  *   PAY_MAX_AED       Largest single payment in AED (default 100000).
  */
 import {
-  json, cleanText, maxAed, readJsonRequest, ziina, ziinaLive, ziinaEmbedded, isHttps,
+  json, cleanText, toAmount, maxAed, readJsonRequest, ziina, ziinaLive, ziinaEmbedded, isHttps,
   ZIINA_PAY_ORIGIN, MIN_AED, cashEnabled,
 } from '../lib/shared.mjs'
 import { savePayment, getInvoice } from '../lib/store.mjs'
@@ -44,13 +43,13 @@ export default async (req) => {
   }
   if (!available[provider]()) return json(503, { error: NOT_AVAILABLE })
 
-  // Only invoices made in the admin panel can be paid. The amount is what is still due on that invoice.
+  // Only invoices made in the admin panel can be paid. The client chooses the amount.
   const check = invoiceForPayment(await getInvoice(body.reference))
   if (check.error) return json(check.status, { error: check.error })
   const { invoice } = check
   const reference = invoice.number
   const name = cleanText(body.name, 80) || invoice.name || ''
-  const amount = check.due
+  const amount = toAmount(body.amount)
   const max = maxAed()
   if (!Number.isFinite(amount) || amount < MIN_AED) return json(400, { error: `The minimum payment is AED ${MIN_AED}.00.` })
   if (amount > max) {

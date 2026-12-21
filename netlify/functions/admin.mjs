@@ -16,6 +16,7 @@ import { createHmac } from 'node:crypto'
 import { json, safeEqual, readJsonRequest, clientIp, cleanReference, cleanText, toAmount, maxAed, MIN_AED, todayDubai, newInvoiceNumber } from '../lib/shared.mjs'
 import {
   adminLocks, payments, safeKey, invoices, invoiceKey, getInvoice, listInvoices, productsStore, invoiceRequests,
+  invoiceCounters,
 } from '../lib/store.mjs'
 import { buildItems, cleanProducts } from '../lib/invoice.mjs'
 import { syncPayments } from '../lib/payment-sync.mjs'
@@ -25,6 +26,9 @@ import { yallapayConfigured, yallapayLive } from '../lib/yallapay.mjs'
 
 const COOKIE = 'sr_admin'
 const SESSION_HOURS = 8
+// "Remember this device" on the login form: stay logged in on that browser for 30 days. Log out ends it;
+// changing ADMIN_SESSION_SECRET in Netlify logs out every device at once.
+const REMEMBER_HOURS = 30 * 24
 const LOCK_AFTER = 5
 const LOCK_MS = 15 * 60 * 1000
 
@@ -33,8 +37,8 @@ const passwordReady = () => String(process.env.ADMIN_PASSWORD || '').length >= 1
 
 const sign = (value) => createHmac('sha256', `sr-admin:${process.env.ADMIN_SESSION_SECRET}`).update(value).digest('base64url')
 
-function makeSession() {
-  const exp = Date.now() + SESSION_HOURS * 3600 * 1000
+function makeSession(hours) {
+  const exp = Date.now() + hours * 3600 * 1000
   return `${exp}.${sign(String(exp))}`
 }
 
@@ -84,7 +88,8 @@ async function login(req, body, context) {
     return json(401, { error: 'Wrong password.' })
   }
   await lock.clear()
-  return withCookie(json(200, { ok: true }), makeSession(), SESSION_HOURS * 3600)
+  const hours = body.remember === true ? REMEMBER_HOURS : SESSION_HOURS
+  return withCookie(json(200, { ok: true }), makeSession(hours), hours * 3600)
 }
 
 /** Form submissions from the Netlify API (newest first). */
@@ -224,7 +229,7 @@ async function saveProducts(body) {
 }
 
 /**
- * Creates an invoice and makes its number (e.g. SR-20261221-K7QM). The client pays it on /pay?ref=<number>.
+ * Creates an invoice and makes its number: SR-<UAE date>-<counter>, e.g. SR-20261221-01, then -02, -03 the same day. The client pays it on /pay?ref=<number>.
  * requestId comes from the form, so a double click or a retry gives back the same invoice.
  */
 async function createInvoice(body) {
@@ -245,7 +250,7 @@ async function createInvoice(body) {
     email: EMAIL_OPTIONAL(email),
     phone: String(body.phone || '').replace(/[^\d+]/g, '').slice(0, 16),
     note: cleanText(body.note, 200),
-    mode: body.mode === 'custom' ? 'custom' : 'products',
+    mode: ['open', 'custom'].includes(body.mode) ? body.mode : 'products',
     items: lines.items,
     total: lines.total,
     paidAmount: 0,
@@ -254,16 +259,35 @@ async function createInvoice(body) {
     createdAt: now,
     updatedAt: now,
   }
-  for (let i = 0; i < 6; i++) {
-    const number = newInvoiceNumber()
+  // The day's counter says where to start; the create-only write makes sure a number is never used twice,
+  // even when two invoices are made at the same moment (the second one just takes the next number).
+  const day = todayDubai().replace(/-/g, '')
+  const counters = invoiceCounters()
+  let n = Number((await counters.get(day).catch(() => null))?.last) || 0
+  for (let i = 0; i < 50; i++) {
+    n += 1
+    const number = `SR-${day}-${String(n).padStart(2, '0')}`
     const inv = { ...base, id: number, number }
     const res = await invoices().setJSON(invoiceKey(number), inv, { onlyIfNew: true })
-    if (res?.modified === false) continue // number already used: make another
+    if (res?.modified === false) continue // number already used: take the next one
+    await counters.setJSON(day, { last: n, at: now }).catch(() => {})
     await invoiceRequests().setJSON(safeKey(requestId), { number, at: now }).catch(() => {})
-    console.log(`Invoice ${number} created: AED ${inv.total.toFixed(2)}`)
+    console.log(`Invoice ${number} created: ${inv.total ? `AED ${inv.total.toFixed(2)}` : 'client chooses amount'}`)
     return json(200, { ok: true, invoice: inv })
   }
   return json(500, { error: 'Could not make a new invoice number. Please try again.' })
+}
+
+/** The number the next invoice will most likely get (shown on the quick "Generate" card). */
+async function nextInvoiceNumber() {
+  const day = todayDubai().replace(/-/g, '')
+  let n = Number((await invoiceCounters().get(day).catch(() => null))?.last) || 0
+  for (let i = 0; i < 50; i++) {
+    n += 1
+    const number = `SR-${day}-${String(n).padStart(2, '0')}`
+    if (!(await getInvoice(number))) return number
+  }
+  return ''
 }
 
 /** Cancels an invoice that has no payments yet, so it can no longer be paid. */
@@ -282,7 +306,9 @@ async function cancelInvoice(body) {
 }
 
 async function data(context, origin) {
-  const [enq, pays, invs, prods] = await Promise.allSettled([enquiries(context), paymentsWithStatus(origin), listInvoices(), readProducts()])
+  const [enq, pays, invs, prods, next] = await Promise.allSettled([
+    enquiries(context), paymentsWithStatus(origin), listInvoices(), readProducts(), nextInvoiceNumber(),
+  ])
   return json(200, {
     enquiries: enq.status === 'fulfilled' ? enq.value : { configured: true, items: [], error: 'Could not load enquiries from Netlify.' },
     payments: pays.status === 'fulfilled' ? pays.value : [],
@@ -290,6 +316,7 @@ async function data(context, origin) {
     invoices: invs.status === 'fulfilled' ? invs.value : [],
     invoicesError: invs.status === 'rejected' ? 'Could not load invoices.' : undefined,
     products: prods.status === 'fulfilled' ? prods.value : [],
+    nextInvoice: next.status === 'fulfilled' ? next.value : '',
     ziinaConfigured: Boolean(process.env.ZIINA_API_TOKEN),
     live: process.env.ZIINA_MODE === 'live',
     paymobConfigured: paymobConfigured(),
