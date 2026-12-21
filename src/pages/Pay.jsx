@@ -6,7 +6,7 @@ import { ErrorBanner } from '../components/FormStatus'
 import WhatsAppIcon from '../components/WhatsAppIcon'
 import { useSeo } from '../hooks/useSeo'
 import { COMPANY, EMAIL_HREF } from '../config/company'
-import { PAYMENTS_ENABLED, ZIINA_ORIGIN } from '../config/payments'
+import { MIN_PAYMENT_AED, PAYMENTS_ENABLED, ZIINA_ORIGIN } from '../config/payments'
 import { whatsappLink } from '../utils/whatsapp'
 
 const fmt = (v) => v.toLocaleString('en-AE', { minimumFractionDigits: 2, maximumFractionDigits: 2 })
@@ -23,7 +23,7 @@ const GATEWAYS = {
 
 /**
  * Pay Online: the client enters the invoice number we gave them (made in the admin panel). The site checks it
- * and shows what is due; the amount comes from the invoice and cannot be changed here. Then the client picks a
+ * (and what is due, if the invoice has a set amount); the client then types the amount to pay now. Then the client picks a
  * gateway when more than one is set up and pays on that gateway's secure form, shown inside this page
  * (Ziina's embedded form when ZIINA_EMBEDDED is on, Paymob Pixel). /pay?ref=<invoice number> opens the invoice directly.
  */
@@ -36,7 +36,7 @@ export default function Pay() {
   })
   const [params] = useSearchParams()
   const navigate = useNavigate()
-  const [values, setValues] = useState(() => ({ reference: cleanRef(params.get('ref')), name: '', email: '', phone: '' }))
+  const [values, setValues] = useState(() => ({ reference: cleanRef(params.get('ref')), name: '', email: '', phone: '', amount: '' }))
   const [invoice, setInvoice] = useState(null) // the checked invoice: { number, items, total, paid, due }
   const [looking, setLooking] = useState(false)
   const [errors, setErrors] = useState({})
@@ -143,7 +143,8 @@ export default function Pay() {
       if (res.status === 429) throw new Error('Too many tries. Please wait a minute and try again.')
       if (!res.ok || !data.invoice) throw new Error(data.error || 'We could not check this invoice number right now. Please try again.')
       setInvoice(data.invoice)
-      setValues((v) => ({ ...v, reference: data.invoice.number }))
+      // An invoice with a set amount fills in what is due; the client can still change it.
+      setValues((v) => ({ ...v, reference: data.invoice.number, amount: data.invoice.due > 0 ? data.invoice.due.toFixed(2) : v.amount }))
     } catch (err) {
       setInvoice(null)
       setErrors({ reference: err.message })
@@ -167,8 +168,9 @@ export default function Pay() {
     e.preventDefault()
     if (!invoice) return lookup(values.reference)
     const reference = invoice.number
-    const amount = invoice.due
+    const amount = Math.round(Number(values.amount) * 100) / 100
     const errs = {}
+    if (!Number.isFinite(amount) || amount < MIN_PAYMENT_AED) errs.amount = `Please enter at least AED ${fmt(MIN_PAYMENT_AED)}.`
     if (!/^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/.test(values.email.trim())) errs.email = 'Please enter a valid email address.'
     if (isPaymob) {
       if (values.phone.replace(/\D/g, '').length < 7) errs.phone = 'Please enter your mobile number.'
@@ -186,6 +188,7 @@ export default function Pay() {
           provider,
           reference,
           name: values.name.trim(),
+          amount,
           email: values.email.trim(),
           ...(isPaymob ? { phone: values.phone.trim() } : {}),
         }),
@@ -259,7 +262,7 @@ export default function Pay() {
                 setStatus('idle')
               }}
             >
-              Back
+              Change amount
             </button>
           </div>
           {checkout.pixel ? (
@@ -290,7 +293,7 @@ export default function Pay() {
                 onChange={set('reference')}
                 error={errors.reference}
                 required
-                placeholder="e.g. SR-20261221-K7QM"
+                placeholder="e.g. SR-20261221-01"
                 autoComplete="off"
                 hint="Enter the invoice number we sent you. You can pay only after a correct invoice number is entered."
               />
@@ -348,6 +351,20 @@ export default function Pay() {
               />
             )}
           </div>
+          <FormField
+            label="Amount to pay now (AED)"
+            name="amount"
+            type="number"
+            inputMode="decimal"
+            min={MIN_PAYMENT_AED}
+            step="0.01"
+            value={values.amount}
+            onChange={set('amount')}
+            error={errors.amount}
+            required
+            placeholder="0.00"
+            hint={`Enter how much you want to pay now (minimum AED ${fmt(MIN_PAYMENT_AED)}).`}
+          />
           {both && (
             <fieldset>
               <legend className="mb-2 text-sm font-medium text-navy-800">Pay with</legend>
@@ -407,7 +424,7 @@ export default function Pay() {
   )
 }
 
-/** The invoice the client is paying: its lines, total, anything already paid, and the amount due now. */
+/** The invoice the client is paying: its lines and amount due when it has a set amount, and anything already paid. */
 function InvoiceSummary({ invoice, onChange }) {
   return (
     <div className="rounded-xl bg-navy-50/70 p-4 ring-1 ring-navy-100">
@@ -420,6 +437,7 @@ function InvoiceSummary({ invoice, onChange }) {
           Change
         </button>
       </div>
+      {invoice.items.length > 0 && (
       <ul className="mt-3 divide-y divide-navy-100 text-sm">
         {invoice.items.map((i, n) => (
           <li key={n} className="flex justify-between gap-3 py-1.5 text-navy-700">
@@ -431,16 +449,19 @@ function InvoiceSummary({ invoice, onChange }) {
           </li>
         ))}
       </ul>
+      )}
       {invoice.paid > 0 && (
         <p className="mt-2 flex justify-between text-sm text-navy-600">
           <span>Already paid</span>
-          <span>− AED {fmt(invoice.paid)}</span>
+          <span>{invoice.total > 0 ? '− ' : ''}AED {fmt(invoice.paid)}</span>
         </p>
       )}
-      <p className="mt-2 flex justify-between border-t border-navy-200 pt-2 text-base font-semibold text-navy-900">
-        <span>Amount to pay</span>
-        <span>AED {fmt(invoice.due)}</span>
-      </p>
+      {invoice.total > 0 && (
+        <p className="mt-2 flex justify-between border-t border-navy-200 pt-2 text-base font-semibold text-navy-900">
+          <span>Amount due</span>
+          <span>AED {fmt(invoice.due)}</span>
+        </p>
+      )}
     </div>
   )
 }

@@ -54,6 +54,8 @@ export const invoices = () => store('invoices')
 export const productsStore = () => store('products')
 /** requestId of each "Create invoice" click → invoice number, so a double click never makes two invoices. */
 export const invoiceRequests = () => store('invoice-requests')
+/** Last invoice counter used on each day (key YYYYMMDD), so numbers run SR-YYYYMMDD-01, -02, -03 … */
+export const invoiceCounters = () => store('invoice-counters')
 
 export const safeKey = (k) => String(k).replace(/[^A-Za-z0-9_.-]/g, '_').slice(0, 120)
 
@@ -112,13 +114,16 @@ export async function addPaymentToInvoice(rec) {
       if (list.some((p) => p.id === rec.id)) return inv
       const nextList = [...list, { id: rec.id, amount: round2(rec.amount), provider: rec.provider, test: Boolean(rec.test), at: rec.paidAt || new Date().toISOString() }]
       const paid = round2(nextList.reduce((sum, p) => sum + Number(p.amount || 0), 0))
+      // No set amount (client chooses): "received", and it stays payable. Set amount: part paid until it is reached.
+      const total = Number(inv.total) || 0
+      const full = total > 0 && paid + 0.005 >= total
       const next = {
         ...inv,
         payments: nextList,
         paidAmount: paid,
-        status: paid + 0.005 >= Number(inv.total) ? 'paid' : 'part_paid',
+        status: total > 0 ? (full ? 'paid' : 'part_paid') : 'received',
         updatedAt: new Date().toISOString(),
-        ...(paid + 0.005 >= Number(inv.total) && !inv.paidAt ? { paidAt: new Date().toISOString() } : {}),
+        ...(full && !inv.paidAt ? { paidAt: new Date().toISOString() } : {}),
       }
       const res = await s.setJSON(key, next, { onlyIfMatch: cur.etag })
       if (res?.modified !== false) return next

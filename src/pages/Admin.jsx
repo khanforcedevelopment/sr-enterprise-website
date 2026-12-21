@@ -28,6 +28,7 @@ const INVOICE_STATUS = {
   open: { label: 'Not paid', cls: 'bg-amber-50 text-amber-700 ring-amber-200' },
   part_paid: { label: 'Part paid', cls: 'bg-amber-50 text-amber-700 ring-amber-200' },
   paid: { label: 'Paid', cls: 'bg-emerald-50 text-emerald-700 ring-emerald-200' },
+  received: { label: 'Payment received', cls: 'bg-emerald-50 text-emerald-700 ring-emerald-200' },
   canceled: { label: 'Cancelled', cls: 'bg-red-50 text-red-700 ring-red-200' },
 }
 const payLink = (number) => `${window.location.origin}/pay?ref=${encodeURIComponent(number)}`
@@ -60,6 +61,7 @@ export default function Admin() {
   useSeo({ title: 'Admin | SR Enterprise', description: 'Admin panel.', path: '/admin', noindex: true })
   const [state, setState] = useState('checking') // checking | login | loading | ready
   const [password, setPassword] = useState('')
+  const [remember, setRemember] = useState(false)
   const [error, setError] = useState('')
   const [busy, setBusy] = useState(false)
   const [data, setData] = useState(null)
@@ -99,7 +101,7 @@ export default function Admin() {
     setBusy(true)
     setError('')
     try {
-      await api('login', { password })
+      await api('login', { password, remember })
       setPassword('')
       setState('loading')
       await load()
@@ -177,6 +179,13 @@ export default function Admin() {
                   required
                   autoComplete="current-password"
                 />
+                <label className="flex items-start gap-2 text-sm text-navy-700">
+                  <input type="checkbox" checked={remember} onChange={(e) => setRemember(e.target.checked)} className="mt-0.5 accent-navy-900" />
+                  <span>
+                    Remember this device for 30 days
+                    <span className="block text-xs text-navy-500">Only on your own computer or phone, not a shared one.</span>
+                  </span>
+                </label>
                 <button type="submit" className="btn-navy w-full justify-center" disabled={busy}>
                   {busy ? <Loader2 className="h-4 w-4 animate-spin" aria-hidden="true" /> : <Lock className="h-4 w-4" aria-hidden="true" />}
                   Log in
@@ -246,7 +255,7 @@ export default function Admin() {
             onClose={() => setInvoiceOpen(false)}
             onSaved={(inv) => {
               setInvoiceOpen(false)
-              setNotice(`Invoice ${inv.number} created for ${fmtAed(inv.total)}. Send the client this pay link: ${payLink(inv.number)}`)
+              setNotice(`Invoice ${inv.number} created${inv.total > 0 ? ` for ${fmtAed(inv.total)}` : ''}. Send the client this pay link: ${payLink(inv.number)}`)
               setTab('invoices')
               load()
             }}
@@ -345,7 +354,7 @@ export default function Admin() {
           )}
         </div>
         <p className="mt-4 text-xs text-navy-500">
-          Clients can pay only with an invoice number made here, and only the amount still due on it. Always confirm a payment
+          Clients can pay only with an invoice number made here; they choose the amount. Always confirm a payment
           in your Ziina or Paymob account too.
         </p>
       </div>
@@ -496,11 +505,11 @@ function InvoicesList({ items, error, onCancel }) {
                 {inv.name && <span className="text-navy-600">· {inv.name}</span>}
               </p>
               <p className="mt-1 text-xs text-navy-500">
-                {fmtDate(inv.createdAt)} · {lines}
+                {fmtDate(inv.createdAt)}{lines && <> · {lines}</>}
                 {inv.email && <span className="ml-1">· {inv.email}</span>}
                 {inv.phone && <span className="ml-1">· {inv.phone}</span>}
-                {inv.status === 'part_paid' && <span className="ml-1">· paid {fmtAed(inv.paidAmount)}</span>}
-                {Number(inv.paidAmount) > Number(inv.total) + 0.005 && (
+                {(inv.status === 'part_paid' || inv.status === 'received') && <span className="ml-1">· paid {fmtAed(inv.paidAmount)}</span>}
+                {Number(inv.total) > 0 && Number(inv.paidAmount) > Number(inv.total) + 0.005 && (
                   <span className="ml-1 inline-flex items-center gap-1 text-amber-700">
                     <AlertTriangle className="h-3 w-3" aria-hidden="true" /> paid twice: {fmtAed(inv.paidAmount)} received, check and refund
                   </span>
@@ -509,7 +518,7 @@ function InvoicesList({ items, error, onCancel }) {
               </p>
             </div>
             <div className="flex flex-wrap items-center gap-3 sm:justify-end">
-              {(inv.status === 'open' || inv.status === 'part_paid') && (
+              {['open', 'part_paid', 'received'].includes(inv.status) && (
                 <button
                   type="button"
                   className="btn-outline px-3 py-1.5 text-xs"
@@ -527,7 +536,7 @@ function InvoicesList({ items, error, onCancel }) {
                   {copied === inv.number ? 'Copied' : 'Copy pay link'}
                 </button>
               )}
-              {inv.status === 'open' && (
+              {inv.status === 'open' && !(Number(inv.paidAmount) > 0) && (
                 <button
                   type="button"
                   className="text-xs font-medium text-navy-500 underline hover:text-navy-800"
@@ -542,7 +551,7 @@ function InvoicesList({ items, error, onCancel }) {
                   Cancel
                 </button>
               )}
-              <span className="font-semibold text-navy-900">{fmtAed(inv.total)}</span>
+              <span className="font-semibold text-navy-900">{Number(inv.total) > 0 ? fmtAed(inv.total) : 'Client chooses amount'}</span>
               <span className={`rounded-full px-2.5 py-1 text-xs font-medium ring-1 ${st.cls}`}>{st.label}</span>
             </div>
           </li>
@@ -726,7 +735,7 @@ const inputCls =
  * The invoice number is made by the server. The client can then pay it on /pay with that number.
  */
 function InvoiceForm({ products, onClose, onSaved }) {
-  const [mode, setMode] = useState(products.length ? 'products' : 'custom')
+  const [mode, setMode] = useState('open')
   const [v, setV] = useState({ name: '', email: '', phone: '', note: '', description: '', amount: '' })
   const [lines, setLines] = useState([]) // [{ key, name, price, qty }]
   const [requestId] = useState(newRequestId)
@@ -744,7 +753,9 @@ function InvoiceForm({ products, onClose, onSaved }) {
       return [...ls, { id: p.id, name: p.name, price: p.price, qty: 1 }]
     })
   const total =
-    mode === 'custom'
+    mode === 'open'
+      ? 0
+      : mode === 'custom'
       ? round2(Number(v.amount) || 0)
       : round2(lines.reduce((sum, l) => sum + Number(l.price) * (Math.floor(Number(l.qty)) || 0), 0))
 
@@ -787,7 +798,7 @@ function InvoiceForm({ products, onClose, onSaved }) {
             <Receipt className="h-5 w-5 text-gold-600" aria-hidden="true" /> New invoice
           </h2>
           <p className="mt-1 text-sm text-navy-500">
-            The invoice number is made automatically. The client can pay only with this number, and only this amount.
+            The invoice number is made automatically. The client can pay only with this number and chooses how much to pay.
           </p>
         </div>
         <button type="button" onClick={onClose} className="rounded p-1 text-navy-400 hover:text-navy-700" aria-label="Close">
@@ -797,11 +808,16 @@ function InvoiceForm({ products, onClose, onSaved }) {
       <form onSubmit={onSubmit} noValidate className="mt-6 space-y-5">
         {err && <ErrorBanner>{err}</ErrorBanner>}
         <div className="inline-flex rounded-lg bg-navy-50 p-1 ring-1 ring-navy-100" role="tablist">
+          <TabButton active={mode === 'open'} onClick={() => setMode('open')} icon={CreditCard} label="Client chooses amount" />
           <TabButton active={mode === 'products'} onClick={() => setMode('products')} icon={Package} label="Products" />
           <TabButton active={mode === 'custom'} onClick={() => setMode('custom')} icon={FileText} label="Custom amount" />
         </div>
 
-        {mode === 'custom' ? (
+        {mode === 'open' ? (
+          <p className="rounded-lg bg-navy-50 p-4 text-sm text-navy-600 ring-1 ring-navy-100">
+            Only an invoice number is made. The client types the amount on the pay page.
+          </p>
+        ) : mode === 'custom' ? (
           <div className="grid gap-5 sm:grid-cols-2">
             <FormField label="Description (shown to the client)" name="inv-desc" value={v.description} onChange={set('description')} maxLength={120} placeholder="e.g. Project advance" autoComplete="off" />
             <FormField label="Amount (AED)" name="inv-amount" type="number" inputMode="decimal" min={2} step="0.01" value={v.amount} onChange={set('amount')} error={errors.amount} required placeholder="0.00" />
@@ -854,7 +870,7 @@ function InvoiceForm({ products, onClose, onSaved }) {
           <FormField label="Note (only for you)" name="inv-note" value={v.note} onChange={set('note')} maxLength={200} autoComplete="off" />
         </div>
         <div className="flex flex-col gap-3 border-t border-navy-100 pt-5 sm:flex-row sm:items-center sm:justify-between">
-          <p className="text-lg font-semibold text-navy-900">Total: {fmtAed(total)}</p>
+          <p className="text-lg font-semibold text-navy-900">{mode === 'open' ? 'Amount: chosen by the client' : `Total: ${fmtAed(total)}`}</p>
           <div className="flex flex-col gap-3 sm:flex-row">
             <button type="button" onClick={onClose} className="btn-outline justify-center">Cancel</button>
             <button type="submit" className="btn-navy justify-center" disabled={busy}>

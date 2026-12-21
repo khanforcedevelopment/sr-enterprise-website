@@ -1,26 +1,27 @@
 /**
  * Invoices made in the admin panel (/admin → Invoices). A client can only pay on /pay with one of these numbers,
- * and the amount charged is always what is still due on it.
- * Each invoice is either a custom amount (one line) or a list of the admin's saved products with fixed prices.
+ * The client chooses how much to pay on /pay. An invoice can have no amount at all ("client chooses"), a custom
+ * amount (one line) or a list of the admin's saved products with fixed prices; a set amount is shown to the client
+ * as what is due, but the client can still pay a different amount.
  */
 import { cleanText, toAmount, MIN_AED, maxAed } from './shared.mjs'
 
-export const OPEN = new Set(['open', 'part_paid'])
 const round2 = (v) => Math.round(Number(v) * 100) / 100
 
 /** Money still owed on an invoice. */
 export const amountDue = (inv) => Math.max(0, round2(Number(inv?.total || 0) - Number(inv?.paidAmount || 0)))
 
 /**
- * Checks that an invoice can be paid now. Returns { invoice, due } or { status, error } with a message for the client.
+ * Checks that an invoice can be paid now: it must exist and not be cancelled, and an invoice with a set amount must
+ * not be fully paid already. Returns { invoice } or { status, error } with a message for the client.
  */
 export function invoiceForPayment(inv) {
   if (!inv) return { status: 404, error: 'This invoice number was not found. Please check the number on your invoice, or contact us.' }
   if (inv.status === 'canceled') return { status: 409, error: 'This invoice has been cancelled. Please contact us.' }
-  const due = amountDue(inv)
-  if (inv.status === 'paid' || due <= 0) return { status: 409, error: 'This invoice is already paid. Thank you!' }
-  if (due < MIN_AED) return { status: 409, error: 'The amount left on this invoice is too small to pay online. Please contact us.' }
-  return { invoice: inv, due }
+  if (Number(inv.total) > 0 && (inv.status === 'paid' || amountDue(inv) <= 0)) {
+    return { status: 409, error: 'This invoice is already paid. Thank you!' }
+  }
+  return { invoice: inv }
 }
 
 /** What the /pay page may show about an invoice: no email, phone or notes. */
@@ -55,6 +56,7 @@ export function cleanProducts(list) {
  */
 export function buildItems(body) {
   let items
+  if (body.mode === 'open') return { items: [], total: 0 } // the client chooses the amount on /pay
   if (body.mode === 'custom') {
     const amount = toAmount(body.amount)
     items = [{ name: cleanText(body.description, 120) || 'Payment', qty: 1, price: amount, amount }]

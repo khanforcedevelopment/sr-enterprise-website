@@ -153,16 +153,18 @@ contact them. Check the EmailJS free plan's monthly email limit on their pricing
 
 ## 8. Online payments with Ziina (Pay Online page)
 
-**Invoice number required.** First make the invoice in `/admin` → **New invoice**: either a **custom amount** or
-**products** from your saved list (**Products** button, e.g. Package A AED 1000, Package B AED 2000, with quantity).
-The site makes the invoice number (e.g. `SR-20261221-K7QM`). Send the client the pay link (**Copy pay link**, e.g.
-`https://srenterprisefz.com/pay?ref=SR-20261221-K7QM`) or just the number.
+**Invoice number required, client chooses the amount.** First make the invoice in `/admin` → **New invoice**:
+**Client chooses amount** (only a number is made), a **custom amount**, or **products** from your saved list
+(**Products** button, e.g. Package A AED 1000, with quantity). The site makes the invoice number from the UAE date and a
+counter that starts at 01 each day: `SR-20261221-01`, `SR-20261221-02`, … Send the client the pay link
+(**Copy pay link**, e.g. `https://srenterprisefz.com/pay?ref=SR-20261221-01`) or just the number.
 
 Clients open **https://srenterprisefz.com/pay**, enter the invoice number and click **Find my invoice**. Only a number
-made in /admin works; the page shows the invoice lines and the amount due, which the client cannot change (the server
-always charges the amount still due, whatever the browser sends). Paid and cancelled invoices cannot be paid again.
-Then they pay by card on Ziina's secure form (or Paymob, or choose cash). The website never sees card details.
-When a payment is confirmed the invoice shows **Paid** in /admin.
+made in /admin works. Then they type the amount to pay now (minimum AED 2); for an invoice with a set amount the
+amount due is shown and filled in, but they can change it. Cancelled invoices, and invoices with a set amount that are
+fully paid, cannot be paid. They pay by card on Ziina's secure form (or Paymob, Yalla Pay, or choose cash). The website
+never sees card details.
+When a payment is confirmed the invoice shows **Paid**, **Part paid** or **Payment received** in /admin.
 
 **Netlify free plan and private repos:** only one Git contributor may deploy a private repository. Commits must be
 authored by the GitHub account that owns the repo (khanforcedevelopment), otherwise Netlify stops with
@@ -269,6 +271,8 @@ The browser leaves the site for Yalla Pay's page (a normal page change), so no C
   (Paid, Processing, Not paid yet, Failed, Cancelled). Statuses refresh each time you open or refresh the panel.
 - **Enquiries:** all quote, invoice and general requests from the website form (Netlify Forms), with full details.
 - Totals at the top and a search box.
+- **Remember this device for 30 days** on the login form keeps you logged in on that browser (use it only on your own
+  computer or phone). **Log out** ends it; changing `ADMIN_SESSION_SECRET` in Netlify logs out every device.
 
 Payment records are kept in **Netlify Blobs** (built into Netlify, no setup needed). Card details are never stored.
 
