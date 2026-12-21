@@ -6,8 +6,10 @@
 import { ziinaGet } from './shared.mjs'
 import { listPayments, updatePayment } from './store.mjs'
 import { sendReceiptOnce } from './send-receipt.mjs'
+import { yallapayConfigured, getYallapaySession, statusFromYallapay } from './yallapay.mjs'
 
 export const FINAL = new Set(['completed', 'failed', 'canceled', 'refunded'])
+export const YALLAPAY_FINAL = new Set(['completed', 'canceled', 'refunded'])
 
 /** Reads one Ziina payment's status from Ziina and saves it. Returns the updated record. */
 export async function refreshZiina(p) {
@@ -29,7 +31,35 @@ export async function refreshZiina(p) {
 }
 
 /**
- * Refreshes unfinished Ziina payments (newest first, at most `limit`) and sends any receipts still owed.
+ * Reads one Yalla Pay payment's session from Yalla Pay (with our secret key) and saves its status.
+ * Paid only when Yalla Pay's amount and currency are what the client chose. Returns the updated record.
+ */
+export async function refreshYallapay(p) {
+  if (!p.yallapaySessionId) return p
+  const s = await getYallapaySession(p.yallapaySessionId)
+  if (s.external_id !== undefined && String(s.external_id) !== p.id) throw new Error('Yalla Pay session does not match')
+  let status = statusFromYallapay(s.status)
+  const mismatch = status === 'completed' &&
+    (Math.round(Number(s.amount) * 100) !== Math.round(Number(p.amount) * 100) || String(s.currency || 'AED').toUpperCase() !== 'AED')
+  if (mismatch) status = 'pending'
+  // Never let a late status overwrite a payment already recorded as paid.
+  if (p.status === 'completed' || status === p.status) return p
+  const patch = {
+    status,
+    updatedAt: new Date().toISOString(),
+    ...(s.transaction_id ? { yallapayTransactionId: String(s.transaction_id).slice(0, 80) } : {}),
+    ...(s.payment_method ? { paymentMethod: String(s.payment_method).slice(0, 30) } : {}),
+    ...(mismatch ? { amountMismatch: true } : {}),
+    ...(status === 'completed' && !p.paidAt ? { paidAt: new Date().toISOString() } : {}),
+  }
+  Object.assign(p, patch)
+  await updatePayment(p.id, patch)
+  console.log(`Yalla Pay ${p.id}: ${status}${mismatch ? ' (amount mismatch)' : ''}`)
+  return p
+}
+
+/**
+ * Refreshes unfinished Ziina and Yalla Pay payments (newest first, at most `limit`) and sends any receipts still owed.
  * `maxAgeDays` limits which payments are looked at. Mutates and returns the list.
  */
 export async function syncPayments({ list, limit = 25, maxAgeDays = null, origin } = {}) {
@@ -42,6 +72,19 @@ export async function syncPayments({ list, limit = 25, maxAgeDays = null, origin
       open.map(async (p) => {
         try {
           await refreshZiina(p)
+        } catch {
+          p.statusError = true
+        }
+      })
+    )
+  }
+  if (yallapayConfigured()) {
+    // A failed Yalla Pay attempt can still be paid until the session expires, so only paid/expired are final.
+    const open = all.filter((p) => p.provider === 'yallapay' && !YALLAPAY_FINAL.has(p.status) && recent(p)).slice(0, limit)
+    await Promise.all(
+      open.map(async (p) => {
+        try {
+          await refreshYallapay(p)
         } catch {
           p.statusError = true
         }

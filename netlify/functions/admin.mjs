@@ -21,6 +21,7 @@ import { buildItems, cleanProducts } from '../lib/invoice.mjs'
 import { syncPayments } from '../lib/payment-sync.mjs'
 import { receiptsConfigured, sendReceiptOnce } from '../lib/send-receipt.mjs'
 import { paymobConfigured, paymobLive } from '../lib/paymob.mjs'
+import { yallapayConfigured, yallapayLive } from '../lib/yallapay.mjs'
 
 const COOKIE = 'sr_admin'
 const SESSION_HOURS = 8
@@ -122,6 +123,7 @@ async function enquiries(context) {
 
 /**
  * Payments saved by /api/start-payment. Unfinished Ziina payments are refreshed from Ziina here;
+ * Yalla Pay payments are re-read from Yalla Pay too.
  * Paymob payments are updated by Paymob's callback (/api/paymob/callback). Receipts still owed are sent too.
  */
 async function paymentsWithStatus(origin) {
@@ -292,6 +294,8 @@ async function data(context, origin) {
     live: process.env.ZIINA_MODE === 'live',
     paymobConfigured: paymobConfigured(),
     paymobLive: paymobLive(),
+    yallapayConfigured: yallapayConfigured(),
+    yallapayLive: yallapayLive(),
     receiptsConfigured: receiptsConfigured(),
   })
 }

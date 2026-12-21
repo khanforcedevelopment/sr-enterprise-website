@@ -4,11 +4,12 @@
  */
 import { json } from '../lib/shared.mjs'
 import { paymobConfigured } from '../lib/paymob.mjs'
+import { yallapayConfigured } from '../lib/yallapay.mjs'
 import { cashEnabled } from '../lib/shared.mjs'
 
 export default async (req) => {
   if (req.method !== 'GET') return json(405, { error: 'Method not allowed' })
-  return json(200, { ziina: Boolean(process.env.ZIINA_API_TOKEN), paymob: paymobConfigured(), cash: cashEnabled() })
+  return json(200, { ziina: Boolean(process.env.ZIINA_API_TOKEN), paymob: paymobConfigured(), yallapay: yallapayConfigured(), cash: cashEnabled() })
 }
 
 export const config = {

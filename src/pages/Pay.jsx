@@ -17,6 +17,7 @@ const PIXEL_ID = 'paymob-pixel'
 const GATEWAYS = {
   ziina: { label: 'Ziina', note: 'Card, Apple Pay or Google Pay' },
   paymob: { label: 'Paymob', note: 'Card, Apple Pay and more' },
+  yallapay: { label: 'Yalla Pay', note: 'Card, Apple Pay or Google Pay' },
   cash: { label: 'Cash', note: 'Pay in cash at our office' },
 }
 
@@ -44,7 +45,7 @@ export default function Pay() {
   const [checkout, setCheckout] = useState(null) // { url, amount, pixel? }
   const frameRef = useRef(null)
   // Which gateways are set up in Netlify. Until we know, assume Ziina (the original setup).
-  const [methods, setMethods] = useState({ ziina: true, paymob: false, cash: false })
+  const [methods, setMethods] = useState({ ziina: true, paymob: false, yallapay: false, cash: false })
   const [provider, setProvider] = useState('ziina')
 
   useEffect(() => {
@@ -53,10 +54,10 @@ export default function Pay() {
       .then((r) => (r.ok ? r.json() : null))
       .then((m) => {
         if (!alive || !m) return
-        const next = { ziina: Boolean(m.ziina), paymob: Boolean(m.paymob), cash: Boolean(m.cash) }
-        if (!next.ziina && !next.paymob && !next.cash) return
+        const next = { ziina: Boolean(m.ziina), paymob: Boolean(m.paymob), yallapay: Boolean(m.yallapay), cash: Boolean(m.cash) }
+        if (!Object.values(next).some(Boolean)) return
         setMethods(next)
-        setProvider((p) => (next[p] ? p : ['ziina', 'paymob', 'cash'].find((k) => next[k])))
+        setProvider((p) => (next[p] ? p : Object.keys(GATEWAYS).find((k) => next[k])))
       })
       .catch(() => {})
     return () => {
